@@ -15,6 +15,7 @@ import {
   AlertTriangle,
   Check,
   X,
+  Edit2,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -55,6 +56,7 @@ export default function DailyMealEntryPage() {
   const [isLoading, setIsLoading] = React.useState(!members.length);
   const [isSaving, setIsSaving] = React.useState(false);
   const [hasExistingRecord, setHasExistingRecord] = React.useState(false);
+  const [isEditingExisting, setIsEditingExisting] = React.useState(false);
 
   // Meal selections: member_id -> { lunch: 0 | 1 | 2..., dinner: 0 | 1 | 2... }
   const [mealSelections, setMealSelections] = React.useState<
@@ -78,6 +80,9 @@ export default function DailyMealEntryPage() {
     if (Object.keys(savedSelections).length === 0) return false;
     return JSON.stringify(mealSelections) !== JSON.stringify(savedSelections);
   }, [mealSelections, savedSelections]);
+
+  const isEntryCompleted = hasExistingRecord && !isEditingExisting;
+  const showAttendanceSection = !hasExistingRecord || isEditingExisting;
 
   const loadDateMeals = React.useCallback(
     async (targetDate: string, currentMembers: Member[]) => {
@@ -112,6 +117,7 @@ export default function DailyMealEntryPage() {
         setMealSelections(initialMap);
         setSavedSelections(initialMap);
         setHasExistingRecord(foundAny);
+        setIsEditingExisting(false);
       } catch (err: unknown) {
         console.error("Failed to load date meals:", err);
       }
@@ -161,6 +167,7 @@ export default function DailyMealEntryPage() {
         setMealSelections(initialMap);
         setSavedSelections(initialMap);
         setHasExistingRecord(foundAny);
+        setIsEditingExisting(false);
       } catch (err: unknown) {
         toast.error("Error loading data: " + (err instanceof Error ? err.message : ""));
       } finally {
@@ -186,7 +193,7 @@ export default function DailyMealEntryPage() {
 
   // Real-time synchronization for meals and members
   useRealtimeSync(["meals", "members", "all"], () => {
-    if (!isDirty && members.length > 0) {
+    if (!isDirty && !isEditingExisting && members.length > 0) {
       void loadDateMeals(selectedDate, members);
     }
   });
@@ -202,7 +209,18 @@ export default function DailyMealEntryPage() {
         return;
       }
     }
+    setIsEditingExisting(false);
     setSelectedDate(newDate);
+  };
+
+  const handleCancelEdit = () => {
+    if (Object.keys(savedSelections).length > 0) {
+      const restored = Object.fromEntries(
+        Object.entries(savedSelections).map(([id, val]) => [id, { ...val }])
+      );
+      setMealSelections(restored);
+    }
+    setIsEditingExisting(false);
   };
 
   // Handle set meal quantity (supports 0, 1, 2+ guest meals)
@@ -317,6 +335,7 @@ export default function DailyMealEntryPage() {
       );
       setSavedSelections(snapshot);
       setHasExistingRecord(true);
+      setIsEditingExisting(false);
       setIsConfirmOpen(false);
       broadcastGroupSync();
       toast.success(
@@ -351,6 +370,7 @@ export default function DailyMealEntryPage() {
       setMealSelections(resetMap);
       setSavedSelections(resetMap);
       setHasExistingRecord(false);
+      setIsEditingExisting(false);
       broadcastGroupSync();
       toast.success(`Meal records for ${formatDate(selectedDate)} moved to Trash (10-day backup).`);
     } catch (err: unknown) {
@@ -401,7 +421,7 @@ export default function DailyMealEntryPage() {
 
             {/* Entry Status Indicator */}
             <div className="flex items-center gap-2 self-start sm:self-center">
-              {hasExistingRecord && !isDirty ? (
+              {isEntryCompleted ? (
                 <Badge
                   variant="success"
                   className="border border-emerald-500/30 text-xs px-3 py-1 gap-1.5 font-bold"
@@ -411,9 +431,9 @@ export default function DailyMealEntryPage() {
                     {isToday ? "Today's Meal Entered Successfully" : "Meals Entered Successfully"}
                   </span>
                 </Badge>
-              ) : hasExistingRecord && isDirty ? (
+              ) : hasExistingRecord && isEditingExisting ? (
                 <Badge variant="outline" className="border-amber-500/30 text-amber-700 dark:text-amber-400 text-xs px-2.5 py-1">
-                  Editing Saved Record
+                  {isDirty ? "Editing Saved Record (Unsaved)" : "Updating Saved Record"}
                 </Badge>
               ) : (
                 <Badge variant="outline" className="text-muted-foreground text-xs px-2.5 py-1">
@@ -425,37 +445,53 @@ export default function DailyMealEntryPage() {
         </CardContent>
       </Card>
 
-      {/* Entered Successfully Confirmation Banner */}
-      {hasExistingRecord && !isDirty && (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl bg-emerald-500/10 border-2 border-emerald-500/35 text-emerald-900 dark:text-emerald-200 shadow-xs animate-in fade-in slide-in-from-top-1">
-          <div className="flex items-start sm:items-center gap-3">
-            <div className="p-2 rounded-full bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 shrink-0">
-              <CheckCircle2 className="h-5 w-5" />
+      {/* Entered Successfully State (Hides Attendance Table until Update is clicked) */}
+      {isEntryCompleted && (
+        <Card className="border-2 border-emerald-500/35 bg-emerald-500/5 dark:bg-emerald-950/15 shadow-xs animate-in fade-in slide-in-from-top-1">
+          <CardContent className="p-6 sm:p-8 text-center space-y-4">
+            <div className="mx-auto h-14 w-14 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+              <CheckCircle2 className="h-7 w-7" />
             </div>
-            <div>
-              <p className="text-sm font-bold text-emerald-800 dark:text-emerald-300">
+            <div className="space-y-1.5 max-w-lg mx-auto">
+              <h3 className="text-lg sm:text-xl font-bold text-emerald-800 dark:text-emerald-300">
                 {isToday
                   ? "Today's Meal Entered Successfully"
                   : `Meals for ${formatDate(selectedDate)} Entered Successfully`}
-              </p>
-              <p className="text-xs text-emerald-700/90 dark:text-emerald-300/80 mt-0.5">
+              </h3>
+              <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
                 {isToday
-                  ? "আজকের মিল এন্ট্রি সফলভাবে সম্পন্ন হয়েছে"
-                  : `${formatDate(selectedDate)} তারিখের মিল এন্ট্রি সফলভাবে সংরক্ষিত রয়েছে`}{" "}
-                &bull; <strong>{totalDailyMeals} meals</strong> ({totalLunch} Lunch,{" "}
-                {isFriday ? 0 : totalDinner} Dinner) &bull;{" "}
-                <strong>{formatBDT(totalDailyCost)}</strong>
+                  ? "আজকের মিল এন্ট্রি সফলভাবে সম্পন্ন হয়েছে। কোনো পরিবর্তন করতে চাইলে নিচের \"Update Daily Meals\" বাটনে ক্লিক করুন।"
+                  : `${formatDate(selectedDate)} তারিখের মিল এন্ট্রি সফলভাবে সংরক্ষিত রয়েছে। পরিবর্তন করতে চাইলে নিচের "Update Daily Meals" বাটনে ক্লিক করুন।`}
               </p>
             </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Editing Mode Header Bar */}
+      {hasExistingRecord && isEditingExisting && !isDirty && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-primary/5 border border-primary/25 text-xs shadow-xs animate-in fade-in">
+          <div className="flex items-center gap-2 text-foreground">
+            <Edit2 className="h-4 w-4 text-primary shrink-0" />
+            <span>
+              <strong>Update Mode:</strong> সদস্যদের মিল পরিবর্তন করে নিচের &quot;Update Daily Meals&quot; বাটনে ক্লিক করুন।
+            </span>
           </div>
-          <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/15 border border-emerald-500/25 px-3 py-1 rounded-full self-start sm:self-center shrink-0">
-            Update anytime below
-          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleCancelEdit}
+            className="h-8 text-xs gap-1 shrink-0"
+          >
+            <X className="h-3.5 w-3.5" />
+            <span>Cancel Update</span>
+          </Button>
         </div>
       )}
 
       {/* Unsaved Changes Banner */}
-      {isDirty && (
+      {showAttendanceSection && isDirty && (
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs shadow-xs animate-in fade-in slide-in-from-top-1">
           <div className="flex items-start sm:items-center gap-2">
             <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5 sm:mt-0" />
@@ -481,7 +517,8 @@ export default function DailyMealEntryPage() {
         </div>
       )}
 
-      {/* Members Meal Entry Table */}
+      {/* Members Meal Entry Table (Shown for new entries or when Update is clicked) */}
+      {showAttendanceSection && (
       <Card>
         <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 gap-3">
           <div>
@@ -868,6 +905,7 @@ export default function DailyMealEntryPage() {
           )}
         </CardContent>
       </Card>
+      )}
 
       {/* Live Group Calculation Summary & Actions */}
       <Card className="border-primary/20 bg-primary/5">
@@ -911,44 +949,89 @@ export default function DailyMealEntryPage() {
             </div>
 
             {/* Action Buttons */}
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full lg:w-auto">
-              <div className="flex items-center gap-2 w-full sm:w-auto">
+            {isEntryCompleted ? (
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full lg:w-auto">
                 <Button
-                  variant="outline"
+                  type="button"
+                  variant="destructive"
                   size="md"
-                  onClick={handleResetClick}
+                  onClick={handleDelete}
                   disabled={isSaving}
-                  className="gap-1.5 flex-1 sm:flex-initial h-10 sm:h-9"
+                  className="gap-1.5 h-10 sm:h-9"
                 >
-                  <RotateCcw className="h-4 w-4" />
-                  <span>Reset</span>
+                  <Trash2 className="h-4 w-4" />
+                  <span>Delete Entry</span>
                 </Button>
 
-                {hasExistingRecord && (
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="md"
+                  onClick={() => setIsEditingExisting(true)}
+                  disabled={isSaving}
+                  className="gap-2 px-6 w-full sm:w-auto h-11 sm:h-9 text-sm font-semibold shadow-sm"
+                >
+                  <Edit2 className="h-4 w-4" />
+                  <span>Update Daily Meals</span>
+                </Button>
+              </div>
+            ) : (
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full lg:w-auto">
+                <div className="flex items-center gap-2 w-full sm:w-auto">
+                  {hasExistingRecord && isEditingExisting && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="md"
+                      onClick={handleCancelEdit}
+                      disabled={isSaving}
+                      className="gap-1.5 flex-1 sm:flex-initial h-10 sm:h-9"
+                    >
+                      <X className="h-4 w-4" />
+                      <span>Cancel</span>
+                    </Button>
+                  )}
+
                   <Button
-                    variant="destructive"
+                    type="button"
+                    variant="outline"
                     size="md"
-                    onClick={handleDelete}
+                    onClick={handleResetClick}
                     disabled={isSaving}
                     className="gap-1.5 flex-1 sm:flex-initial h-10 sm:h-9"
                   >
-                    <Trash2 className="h-4 w-4" />
-                    <span>Delete Entry</span>
+                    <RotateCcw className="h-4 w-4" />
+                    <span>Reset</span>
                   </Button>
-                )}
-              </div>
 
-              <Button
-                variant="primary"
-                size="md"
-                onClick={handleSave}
-                isLoading={isSaving}
-                className="gap-2 px-6 w-full sm:w-auto h-11 sm:h-9 text-sm font-semibold shadow-sm"
-              >
-                <Save className="h-4 w-4" />
-                <span>{hasExistingRecord ? "Update Daily Meals" : "Save Daily Meals"}</span>
-              </Button>
-            </div>
+                  {hasExistingRecord && (
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      size="md"
+                      onClick={handleDelete}
+                      disabled={isSaving}
+                      className="gap-1.5 flex-1 sm:flex-initial h-10 sm:h-9"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                      <span>Delete Entry</span>
+                    </Button>
+                  )}
+                </div>
+
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="md"
+                  onClick={handleSave}
+                  isLoading={isSaving}
+                  className="gap-2 px-6 w-full sm:w-auto h-11 sm:h-9 text-sm font-semibold shadow-sm"
+                >
+                  <Save className="h-4 w-4" />
+                  <span>{hasExistingRecord ? "Update Daily Meals" : "Save Daily Meals"}</span>
+                </Button>
+              </div>
+            )}
           </div>
         </CardContent>
       </Card>
