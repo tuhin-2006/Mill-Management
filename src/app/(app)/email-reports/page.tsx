@@ -24,7 +24,7 @@ import {
   Save,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import { getMembers, getSettings, updateSettings, getEmailLogs } from "@/lib/services";
+import { getMembers, getSettings, updateSettings, getEmailLogs, invalidateCache } from "@/lib/services";
 import { useRealtimeSync } from "@/hooks/use-realtime-sync";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardHeader, CardTitle, CardContent, CardDescription } from "@/components/ui/card";
@@ -184,6 +184,7 @@ export default function EmailReportsPage() {
       }
 
       setLogs((prev) => prev.filter((l) => l.id !== logId));
+      invalidateCache("trash");
       toast.success(data.message || "Log entry moved to Trash (10-day backup).");
     } catch (err: unknown) {
       toast.error("Failed to delete log: " + (err instanceof Error ? err.message : ""));
@@ -209,8 +210,9 @@ export default function EmailReportsPage() {
         throw new Error(data.error || "Failed to clear logs");
       }
 
-      toast.success(data.message || "Audit logs cleared successfully!");
+      toast.success(data.message || "Audit logs moved to Trash (10-day backup)!");
       setShowClearModal(false);
+      invalidateCache("trash");
       loadData();
     } catch (err: unknown) {
       toast.error("Failed to clear logs: " + (err instanceof Error ? err.message : ""));

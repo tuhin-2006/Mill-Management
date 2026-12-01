@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient as createServerClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import {
   getCurrentUserProfile,
   updateSettings,
@@ -545,7 +546,8 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: "Missing required parameter 'logId'." }, { status: 400 });
       }
 
-      await deleteEmailLog(supabase, logId, callerProfile.id);
+      const adminClient = createAdminClient();
+      await deleteEmailLog(adminClient, logId, callerProfile.id);
 
       return NextResponse.json({
         success: true,
@@ -555,7 +557,8 @@ export async function POST(req: Request) {
 
     // Action F: Clear audit logs (moves matching logs to 10-day Trash)
     if (action === "clear_email_logs") {
-      const movedCount = await clearEmailLogs(supabase, clearMode, callerProfile.id);
+      const adminClient = createAdminClient();
+      const movedCount = await clearEmailLogs(adminClient, clearMode, callerProfile.id);
 
       return NextResponse.json({
         success: true,

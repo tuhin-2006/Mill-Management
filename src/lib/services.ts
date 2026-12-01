@@ -485,6 +485,22 @@ export async function clearEmailLogs(
 }
 
 /**
+ * Helper to invoke server-side /api/admin/trash when running in the browser
+ */
+async function postTrashApi<T>(payload: Record<string, unknown>): Promise<T> {
+  const res = await fetch("/api/admin/trash", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || "Trash request failed.");
+  }
+  return data as T;
+}
+
+/**
  * 5.1 Delete a member (moves member + associated records to 10-day Trash first)
  */
 export async function deleteMember(
@@ -492,6 +508,12 @@ export async function deleteMember(
   id: string,
   deletedBy?: string | null
 ): Promise<void> {
+  if (typeof window !== "undefined") {
+    await postTrashApi({ action: "trash_member", id });
+    invalidateCache();
+    return;
+  }
+
   const [memberRes, mealsRes, depositsRes, adjustmentsRes] = await Promise.all([
     supabase.from("members").select("*").eq("id", id).single(),
     supabase.from("meal_entries").select("*").eq("member_id", id),
@@ -623,6 +645,12 @@ export async function deleteDailyMeals(
   dateString: string,
   deletedBy?: string | null
 ): Promise<void> {
+  if (typeof window !== "undefined") {
+    await postTrashApi({ action: "trash_meals", mealDate: dateString });
+    invalidateCache();
+    return;
+  }
+
   const { data: existingRows, error: fetchErr } = await supabase
     .from("meal_entries")
     .select("*, member:members(id, name)")
@@ -761,6 +789,12 @@ export async function deleteDeposit(
   id: string,
   deletedBy?: string | null
 ): Promise<void> {
+  if (typeof window !== "undefined") {
+    await postTrashApi({ action: "trash_deposit", id });
+    invalidateCache();
+    return;
+  }
+
   const { data: existingDeposit, error: fetchErr } = await supabase
     .from("deposits")
     .select("*, member:members(id, name)")
@@ -2101,6 +2135,19 @@ export async function getTrashItems(
   supabase: SupabaseClient,
   category: TrashCategory | "all" = "all"
 ): Promise<TrashItem[]> {
+  if (typeof window !== "undefined") {
+    const params = new URLSearchParams();
+    if (category && category !== "all") {
+      params.set("category", category);
+    }
+    const url = `/api/admin/trash${params.toString() ? `?${params.toString()}` : ""}`;
+    const res = await fetch(url, { cache: "no-store" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || "Failed to load Trash items.");
+    }
+    return (data.items || []) as TrashItem[];
+  }
   return fetchTrashItems(supabase, category);
 }
 
@@ -2108,6 +2155,14 @@ export async function restoreTrashItem(
   supabase: SupabaseClient,
   trashId: string
 ): Promise<TrashItem> {
+  if (typeof window !== "undefined") {
+    const data = await postTrashApi<{ item: TrashItem }>({
+      action: "restore",
+      trashId,
+    });
+    invalidateCache();
+    return data.item;
+  }
   const restored = await restoreTrashRecord(supabase, trashId);
   invalidateCache();
   return restored;
@@ -2117,6 +2172,11 @@ export async function permanentlyDeleteTrashItem(
   supabase: SupabaseClient,
   trashId: string
 ): Promise<void> {
+  if (typeof window !== "undefined") {
+    await postTrashApi({ action: "delete_one", trashId });
+    invalidateCache("trash");
+    return;
+  }
   await deleteTrashRecordPermanently(supabase, trashId);
   invalidateCache("trash");
 }
@@ -2125,6 +2185,14 @@ export async function emptyTrash(
   supabase: SupabaseClient,
   category: TrashCategory | "all" = "all"
 ): Promise<number> {
+  if (typeof window !== "undefined") {
+    const data = await postTrashApi<{ deletedCount: number }>({
+      action: "delete_all",
+      category,
+    });
+    invalidateCache("trash");
+    return data.deletedCount ?? 0;
+  }
   const count = await clearTrashRecords(supabase, category);
   invalidateCache("trash");
   return count;

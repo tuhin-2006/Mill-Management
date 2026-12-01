@@ -13,10 +13,6 @@ import {
   AlertTriangle,
   ChevronDown,
   ChevronUp,
-  Database,
-  Copy,
-  Check,
-  ExternalLink,
   ShieldCheck,
   X,
   FolderArchive,
@@ -29,7 +25,7 @@ import {
   permanentlyDeleteTrashItem,
   emptyTrash,
 } from "@/lib/services";
-import { TRASH_RETENTION_DAYS, TRASH_SQL_MIGRATION } from "@/lib/trash";
+import { TRASH_RETENTION_DAYS } from "@/lib/trash";
 import { useRealtimeSync } from "@/hooks/use-realtime-sync";
 import {
   formatBDT,
@@ -278,8 +274,6 @@ export default function TrashPage() {
   const [items, setItems] = React.useState<TrashItem[]>([]);
   const [isLoading, setIsLoading] = React.useState(true);
   const [isRefreshing, setIsRefreshing] = React.useState(false);
-  const [isTableMissing, setIsTableMissing] = React.useState(false);
-  const [copiedSql, setCopiedSql] = React.useState(false);
 
   const [activeSection, setActiveSection] = React.useState<TrashSectionFilter>("all");
   const [searchQuery, setSearchQuery] = React.useState("");
@@ -296,14 +290,8 @@ export default function TrashPage() {
       const supabase = createClient();
       const data = await getTrashItems(supabase, "all");
       setItems(data);
-      setIsTableMissing(false);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "";
-      if (msg === "TRASH_TABLE_MISSING") {
-        setIsTableMissing(true);
-      } else {
-        toast.error("Failed to load Trash: " + msg);
-      }
+      toast.error("Failed to load Trash: " + (err instanceof Error ? err.message : ""));
     } finally {
       setIsLoading(false);
       setIsRefreshing(false);
@@ -318,15 +306,9 @@ export default function TrashPage() {
         const data = await getTrashItems(supabase, "all");
         if (!mounted) return;
         setItems(data);
-        setIsTableMissing(false);
       } catch (err: unknown) {
         if (!mounted) return;
-        const msg = err instanceof Error ? err.message : "";
-        if (msg === "TRASH_TABLE_MISSING") {
-          setIsTableMissing(true);
-        } else {
-          toast.error("Failed to load Trash: " + msg);
-        }
+        toast.error("Failed to load Trash: " + (err instanceof Error ? err.message : ""));
       } finally {
         if (mounted) {
           setIsLoading(false);
@@ -347,13 +329,6 @@ export default function TrashPage() {
   const handleRefresh = () => {
     setIsRefreshing(true);
     void loadTrash();
-  };
-
-  const handleCopySql = () => {
-    navigator.clipboard.writeText(TRASH_SQL_MIGRATION);
-    setCopiedSql(true);
-    toast.success("Trash SQL migration copied! Paste and Run in Supabase SQL Editor.");
-    setTimeout(() => setCopiedSql(false), 3000);
   };
 
   const toggleExpanded = (id: string) => {
@@ -492,7 +467,7 @@ export default function TrashPage() {
             <Button
               variant="destructive"
               size="sm"
-              disabled={items.length === 0 || isTableMissing}
+              disabled={items.length === 0}
               onClick={() => {
                 setEmptyScope("all");
                 setShowEmptyModal(true);
@@ -505,54 +480,6 @@ export default function TrashPage() {
           </div>
         }
       />
-
-      {/* SQL Migration Setup Alert if trash_items table doesn't exist yet */}
-      {isTableMissing && (
-        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 sm:p-5 text-foreground shadow-sm">
-          <div className="flex items-start gap-3.5">
-            <div className="rounded-lg bg-amber-500/20 p-2.5 text-amber-600 dark:text-amber-400 shrink-0">
-              <Database className="h-5 w-5" />
-            </div>
-            <div className="flex-1 space-y-2 min-w-0">
-              <h4 className="text-sm font-semibold text-amber-900 dark:text-amber-200">
-                Trash Database Setup Required (সুপাবেসে Trash টেবিল তৈরি করুন)
-              </h4>
-              <p className="text-xs text-muted-foreground leading-relaxed">
-                ১০ দিনের অটোমেটিক ব্যাকআপ ও সেকশন-ভিত্তিক Trash চালু করতে{" "}
-                <code className="font-mono text-xs">public.trash_items</code> টেবিলটি
-                Supabase SQL Editor-এ একবার রান করতে হবে। নিচের বাটনে ক্লিক করে SQL কপি করে
-                Supabase-এ Paste ও Run করুন।
-              </p>
-              <div className="pt-2 flex flex-wrap items-center gap-2.5">
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={handleCopySql}
-                  className="h-8 text-xs gap-1.5 bg-amber-600 hover:bg-amber-700 text-white"
-                >
-                  {copiedSql ? (
-                    <Check className="h-3.5 w-3.5" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" />
-                  )}
-                  <span>
-                    {copiedSql ? "Trash SQL Copied!" : "Copy Trash SQL Script"}
-                  </span>
-                </Button>
-                <a
-                  href="https://supabase.com/dashboard/project/hnmvuopdpubdlsveojrq/sql/new"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-lg border border-border text-xs font-medium hover:bg-muted/60 transition-colors"
-                >
-                  <span>Open Supabase SQL Editor</span>
-                  <ExternalLink className="h-3 w-3 text-muted-foreground" />
-                </a>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* 10-Day Automatic Retention Policy Notice */}
       <div className="rounded-xl border border-border bg-card p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -674,10 +601,6 @@ export default function TrashPage() {
           {isLoading ? (
             <div className="py-12 text-center text-sm text-muted-foreground">
               Loading Trash items...
-            </div>
-          ) : isTableMissing ? (
-            <div className="py-12 text-center text-sm text-muted-foreground">
-              Run the Trash SQL setup script above to start backing up deleted items.
             </div>
           ) : filteredItems.length === 0 ? (
             <div className="py-14 text-center space-y-2">

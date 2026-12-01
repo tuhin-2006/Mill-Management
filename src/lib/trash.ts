@@ -15,68 +15,10 @@ import {
 import { formatBDT, formatDate, getWeekdayName } from "@/lib/date";
 
 export const TRASH_RETENTION_DAYS = 10;
+export const TRASH_BUCKET_NAME = "trash-backup";
+const TRASH_STORAGE_PREFIX = "items";
 
-export const TRASH_SQL_MIGRATION = `-- ==============================================================================
--- Migration: 007_trash_system.sql
--- Project: Mill Management System
--- Purpose: 10-day categorized Trash backup for emails, payments, meals & members
--- ==============================================================================
-
-CREATE TABLE IF NOT EXISTS public.trash_items (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    category TEXT NOT NULL CHECK (category IN ('email', 'payment', 'meal', 'member', 'other')),
-    source_table TEXT NOT NULL,
-    source_id TEXT NOT NULL,
-    title TEXT NOT NULL,
-    subtitle TEXT,
-    payload JSONB NOT NULL DEFAULT '{}'::jsonb,
-    deleted_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
-    deleted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    expires_at TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '10 days')
-);
-
-CREATE INDEX IF NOT EXISTS idx_trash_items_category_deleted_at
-    ON public.trash_items(category, deleted_at DESC);
-
-CREATE INDEX IF NOT EXISTS idx_trash_items_deleted_at
-    ON public.trash_items(deleted_at DESC);
-
-CREATE INDEX IF NOT EXISTS idx_trash_items_expires_at
-    ON public.trash_items(expires_at);
-
-ALTER TABLE public.trash_items ENABLE ROW LEVEL SECURITY;
-
-DROP POLICY IF EXISTS "Admin can manage trash_items" ON public.trash_items;
-CREATE POLICY "Admin can manage trash_items" ON public.trash_items
-    FOR ALL TO authenticated
-    USING (public.current_user_role() = 'admin')
-    WITH CHECK (public.current_user_role() = 'admin');
-
-CREATE OR REPLACE FUNCTION public.purge_expired_trash_items()
-RETURNS INTEGER AS $$
-DECLARE
-    deleted_count INTEGER;
-BEGIN
-    DELETE FROM public.trash_items
-    WHERE expires_at <= NOW();
-
-    GET DIAGNOSTICS deleted_count = ROW_COUNT;
-    RETURN deleted_count;
-END;
-$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public;
-
-DO $$
-BEGIN
-    IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
-        BEGIN
-            ALTER PUBLICATION supabase_realtime ADD TABLE public.trash_items;
-        EXCEPTION WHEN duplicate_object THEN NULL;
-        END;
-    END IF;
-END $$;
-
-ALTER TABLE public.trash_items REPLICA IDENTITY FULL;
-`;
+let bucketEnsured = false;
 
 export interface NewTrashRecord {
   category: TrashCategory;
@@ -101,6 +43,137 @@ export function isMissingTrashTableError(
   );
 }
 
+async function isSqlTrashTableAvailable(supabase: SupabaseClient): Promise<boolean> {
+  const { error } = await supabase.from("trash_items").select("id").limit(1);
+  return !error;
+}
+
+async function ensureTrashBucket(supabase: SupabaseClient): Promise<void> {
+  if (bucketEnsured) return;
+
+  const { data: buckets, error: listErr } = await supabase.storage.listBuckets();
+  if (listErr) {
+    throw new Error(`Failed to access Trash storage: ${listErr.message}`);
+  }
+
+  const exists = (buckets || []).some((b) => b.name === TRASH_BUCKET_NAME);
+  if (!exists) {
+    const { error: createErr } = await supabase.storage.createBucket(
+      TRASH_BUCKET_NAME,
+      { public: false }
+    );
+    if (
+      createErr &&
+      !createErr.message.toLowerCase().includes("already exists")
+    ) {
+      throw new Error(`Failed to initialize Trash storage: ${createErr.message}`);
+    }
+  }
+
+  bucketEnsured = true;
+}
+
+interface StorageTrashMeta {
+  path: string;
+  name: string;
+  expiresMs: number;
+  deletedMs: number;
+  category: TrashCategory;
+  id: string;
+}
+
+function parseStorageFilename(name: string): Omit<StorageTrashMeta, "path" | "name"> | null {
+  const match = name.match(/^(\d+)__(\d+)__([a-z]+)__([0-9a-fA-F-]+)\.json$/);
+  if (!match) return null;
+  return {
+    expiresMs: Number(match[1]),
+    deletedMs: Number(match[2]),
+    category: match[3] as TrashCategory,
+    id: match[4],
+  };
+}
+
+async function listStorageEntries(supabase: SupabaseClient): Promise<StorageTrashMeta[]> {
+  await ensureTrashBucket(supabase);
+
+  const entries: StorageTrashMeta[] = [];
+  let offset = 0;
+  const pageSize = 1000;
+
+  while (true) {
+    const { data, error } = await supabase.storage
+      .from(TRASH_BUCKET_NAME)
+      .list(TRASH_STORAGE_PREFIX, {
+        limit: pageSize,
+        offset,
+        sortBy: { column: "name", order: "desc" },
+      });
+
+    if (error) {
+      if (error.message.toLowerCase().includes("not found")) {
+        bucketEnsured = false;
+        await ensureTrashBucket(supabase);
+        return entries;
+      }
+      throw new Error(`Failed to list Trash items: ${error.message}`);
+    }
+
+    const batch = data || [];
+    for (const file of batch) {
+      const parsed = parseStorageFilename(file.name);
+      if (parsed) {
+        entries.push({
+          ...parsed,
+          name: file.name,
+          path: `${TRASH_STORAGE_PREFIX}/${file.name}`,
+        });
+      }
+    }
+
+    if (batch.length < pageSize) break;
+    offset += pageSize;
+  }
+
+  return entries;
+}
+
+async function removeStoragePaths(
+  supabase: SupabaseClient,
+  paths: string[]
+): Promise<void> {
+  if (paths.length === 0) return;
+  const chunkSize = 100;
+  for (let i = 0; i < paths.length; i += chunkSize) {
+    const chunk = paths.slice(i, i + chunkSize);
+    const { error } = await supabase.storage
+      .from(TRASH_BUCKET_NAME)
+      .remove(chunk);
+    if (error) {
+      throw new Error(`Failed to delete Trash files: ${error.message}`);
+    }
+  }
+}
+
+async function downloadStorageTrashItem(
+  supabase: SupabaseClient,
+  path: string
+): Promise<TrashItem | null> {
+  const { data, error } = await supabase.storage
+    .from(TRASH_BUCKET_NAME)
+    .download(path);
+
+  if (error || !data) {
+    return null;
+  }
+
+  try {
+    const text = await data.text();
+    return JSON.parse(text) as TrashItem;
+  } catch {
+    return null;
+  }
+}
+
 async function resolveDeletedBy(
   supabase: SupabaseClient,
   explicitUserId?: string | null
@@ -117,7 +190,8 @@ async function resolveDeletedBy(
 }
 
 /**
- * Inserts one or more snapshots into public.trash_items with a 10-day expiration window.
+ * Inserts one or more snapshots into Trash (uses public.trash_items if present,
+ * otherwise stores automatically in private Supabase Storage bucket trash-backup).
  */
 export async function moveRecordsToTrash(
   supabase: SupabaseClient,
@@ -132,31 +206,67 @@ export async function moveRecordsToTrash(
     deletedAt.getTime() + TRASH_RETENTION_DAYS * 86_400_000
   );
 
-  const rows = records.map((rec) => ({
-    category: rec.category,
-    source_table: rec.source_table,
-    source_id: rec.source_id,
-    title: rec.title,
-    subtitle: rec.subtitle ?? null,
-    payload: rec.payload,
-    deleted_by: rec.deleted_by ?? actorId,
-    deleted_at: deletedAt.toISOString(),
-    expires_at: expiresAt.toISOString(),
-  }));
+  if (await isSqlTrashTableAvailable(supabase)) {
+    const rows = records.map((rec) => ({
+      category: rec.category,
+      source_table: rec.source_table,
+      source_id: rec.source_id,
+      title: rec.title,
+      subtitle: rec.subtitle ?? null,
+      payload: rec.payload,
+      deleted_by: rec.deleted_by ?? actorId,
+      deleted_at: deletedAt.toISOString(),
+      expires_at: expiresAt.toISOString(),
+    }));
 
-  const chunkSize = 100;
-  for (let i = 0; i < rows.length; i += chunkSize) {
-    const chunk = rows.slice(i, i + chunkSize);
-    const { error } = await supabase.from("trash_items").insert(chunk);
-
-    if (error) {
-      if (isMissingTrashTableError(error)) {
-        throw new Error(
-          "Trash table (trash_items) is not initialized yet. Please open the Trash page and run the one-click SQL setup in Supabase SQL Editor first."
-        );
+    const chunkSize = 100;
+    for (let i = 0; i < rows.length; i += chunkSize) {
+      const chunk = rows.slice(i, i + chunkSize);
+      const { error } = await supabase.from("trash_items").insert(chunk);
+      if (error) {
+        throw new Error(`Failed to move item to Trash: ${error.message}`);
       }
-      throw new Error(`Failed to move item to Trash: ${error.message}`);
     }
+    return;
+  }
+
+  // Storage-backed Trash (zero-SQL automatic setup)
+  await ensureTrashBucket(supabase);
+  const deletedMs = deletedAt.getTime();
+  const expiresMs = expiresAt.getTime();
+
+  const concurrency = 10;
+  for (let i = 0; i < records.length; i += concurrency) {
+    const batch = records.slice(i, i + concurrency);
+    await Promise.all(
+      batch.map(async (rec) => {
+        const id = crypto.randomUUID();
+        const item: TrashItem = {
+          id,
+          category: rec.category,
+          source_table: rec.source_table,
+          source_id: rec.source_id,
+          title: rec.title,
+          subtitle: rec.subtitle ?? null,
+          payload: rec.payload,
+          deleted_by: rec.deleted_by ?? actorId,
+          deleted_at: deletedAt.toISOString(),
+          expires_at: expiresAt.toISOString(),
+        };
+
+        const path = `${TRASH_STORAGE_PREFIX}/${expiresMs}__${deletedMs}__${rec.category}__${id}.json`;
+        const { error } = await supabase.storage
+          .from(TRASH_BUCKET_NAME)
+          .upload(path, JSON.stringify(item), {
+            contentType: "application/json",
+            upsert: true,
+          });
+
+        if (error) {
+          throw new Error(`Failed to back up item to Trash: ${error.message}`);
+        }
+      })
+    );
   }
 }
 
@@ -362,20 +472,30 @@ export function buildMemberTrashRecord(
 export async function purgeExpiredTrashItems(
   supabase: SupabaseClient
 ): Promise<number> {
-  const { data, error } = await supabase
-    .from("trash_items")
-    .delete()
-    .lte("expires_at", new Date().toISOString())
-    .select("id");
+  if (await isSqlTrashTableAvailable(supabase)) {
+    const { data, error } = await supabase
+      .from("trash_items")
+      .delete()
+      .lte("expires_at", new Date().toISOString())
+      .select("id");
 
-  if (error) {
-    if (!isMissingTrashTableError(error)) {
-      console.warn("Failed to purge expired trash items:", error.message);
-    }
-    return 0;
+    if (error) return 0;
+    return data?.length ?? 0;
   }
 
-  return data?.length ?? 0;
+  try {
+    const entries = await listStorageEntries(supabase);
+    const now = Date.now();
+    const expiredPaths = entries
+      .filter((e) => e.expiresMs <= now)
+      .map((e) => e.path);
+
+    await removeStoragePaths(supabase, expiredPaths);
+    return expiredPaths.length;
+  } catch (err) {
+    console.warn("Failed to purge expired trash items from storage:", err);
+    return 0;
+  }
 }
 
 /**
@@ -385,53 +505,55 @@ export async function fetchTrashItems(
   supabase: SupabaseClient,
   category: TrashCategory | "all" = "all"
 ): Promise<TrashItem[]> {
-  await purgeExpiredTrashItems(supabase);
+  if (await isSqlTrashTableAvailable(supabase)) {
+    await purgeExpiredTrashItems(supabase);
 
-  let query = supabase
-    .from("trash_items")
-    .select("*")
-    .order("deleted_at", { ascending: false });
+    let query = supabase
+      .from("trash_items")
+      .select("*")
+      .order("deleted_at", { ascending: false });
 
-  if (category !== "all") {
-    query = query.eq("category", category);
-  }
-
-  const { data, error } = await query;
-  if (error) {
-    if (isMissingTrashTableError(error)) {
-      throw new Error("TRASH_TABLE_MISSING");
+    if (category !== "all") {
+      query = query.eq("category", category);
     }
-    throw new Error(`Failed to fetch Trash items: ${error.message}`);
+
+    const { data, error } = await query;
+    if (error) {
+      throw new Error(`Failed to fetch Trash items: ${error.message}`);
+    }
+    return (data || []) as TrashItem[];
   }
 
-  return (data || []) as TrashItem[];
+  const entries = await listStorageEntries(supabase);
+  const now = Date.now();
+  const expiredPaths = entries.filter((e) => e.expiresMs <= now).map((e) => e.path);
+  if (expiredPaths.length > 0) {
+    await removeStoragePaths(supabase, expiredPaths);
+  }
+
+  const activeEntries = entries.filter(
+    (e) => e.expiresMs > now && (category === "all" || e.category === category)
+  );
+
+  const items: TrashItem[] = [];
+  const concurrency = 15;
+  for (let i = 0; i < activeEntries.length; i += concurrency) {
+    const batch = activeEntries.slice(i, i + concurrency);
+    const downloaded = await Promise.all(
+      batch.map((entry) => downloadStorageTrashItem(supabase, entry.path))
+    );
+    for (const item of downloaded) {
+      if (item) items.push(item);
+    }
+  }
+
+  return items.sort((a, b) => b.deleted_at.localeCompare(a.deleted_at));
 }
 
-/**
- * Restores a single item from Trash back to its original database table(s).
- */
-export async function restoreTrashRecord(
+async function restoreItemPayload(
   supabase: SupabaseClient,
-  trashId: string
-): Promise<TrashItem> {
-  const { data: item, error: fetchErr } = await supabase
-    .from("trash_items")
-    .select("*")
-    .eq("id", trashId)
-    .single();
-
-  if (fetchErr || !item) {
-    throw new Error("Trash item not found or already deleted.");
-  }
-
-  const trashItem = item as TrashItem;
-  if (new Date(trashItem.expires_at).getTime() <= Date.now()) {
-    await supabase.from("trash_items").delete().eq("id", trashId);
-    throw new Error(
-      "This item expired after the 10-day backup window and has been removed."
-    );
-  }
-
+  trashItem: TrashItem
+): Promise<void> {
   if (trashItem.category === "email") {
     const payload = trashItem.payload as unknown as TrashEmailPayload;
     const logData = { ...payload.log };
@@ -454,7 +576,10 @@ export async function restoreTrashRecord(
     if (error) {
       throw new Error(`Failed to restore email log: ${error.message}`);
     }
-  } else if (trashItem.category === "payment") {
+    return;
+  }
+
+  if (trashItem.category === "payment") {
     const payload = trashItem.payload as unknown as TrashPaymentPayload;
     const { data: existingMember } = await supabase
       .from("members")
@@ -477,7 +602,10 @@ export async function restoreTrashRecord(
     if (error) {
       throw new Error(`Failed to restore payment: ${error.message}`);
     }
-  } else if (trashItem.category === "meal") {
+    return;
+  }
+
+  if (trashItem.category === "meal") {
     const payload = trashItem.payload as unknown as TrashMealPayload;
     const { data: existingMembers, error: membersErr } = await supabase
       .from("members")
@@ -505,7 +633,10 @@ export async function restoreTrashRecord(
     if (error) {
       throw new Error(`Failed to restore daily meal entry: ${error.message}`);
     }
-  } else if (trashItem.category === "member") {
+    return;
+  }
+
+  if (trashItem.category === "member") {
     const payload = trashItem.payload as unknown as TrashMemberPayload;
     const memberRow = { ...payload.member };
 
@@ -555,19 +686,72 @@ export async function restoreTrashRecord(
         throw new Error(`Member restored, but failed to restore balance adjustments: ${adjErr.message}`);
       }
     }
-  } else {
-    throw new Error("Restore is not supported for this item type.");
+    return;
   }
 
-  const { error: delErr } = await supabase
-    .from("trash_items")
-    .delete()
-    .eq("id", trashId);
+  throw new Error("Restore is not supported for this item type.");
+}
 
-  if (delErr) {
-    throw new Error(`Restored item, but failed to clear Trash record: ${delErr.message}`);
+/**
+ * Restores a single item from Trash back to its original database table(s).
+ */
+export async function restoreTrashRecord(
+  supabase: SupabaseClient,
+  trashId: string
+): Promise<TrashItem> {
+  if (await isSqlTrashTableAvailable(supabase)) {
+    const { data: item, error: fetchErr } = await supabase
+      .from("trash_items")
+      .select("*")
+      .eq("id", trashId)
+      .single();
+
+    if (fetchErr || !item) {
+      throw new Error("Trash item not found or already deleted.");
+    }
+
+    const trashItem = item as TrashItem;
+    if (new Date(trashItem.expires_at).getTime() <= Date.now()) {
+      await supabase.from("trash_items").delete().eq("id", trashId);
+      throw new Error(
+        "This item expired after the 10-day backup window and has been removed."
+      );
+    }
+
+    await restoreItemPayload(supabase, trashItem);
+
+    const { error: delErr } = await supabase
+      .from("trash_items")
+      .delete()
+      .eq("id", trashId);
+
+    if (delErr) {
+      throw new Error(`Restored item, but failed to clear Trash record: ${delErr.message}`);
+    }
+
+    return trashItem;
   }
 
+  const entries = await listStorageEntries(supabase);
+  const entry = entries.find((e) => e.id === trashId);
+  if (!entry) {
+    throw new Error("Trash item not found or already deleted.");
+  }
+
+  if (entry.expiresMs <= Date.now()) {
+    await removeStoragePaths(supabase, [entry.path]);
+    throw new Error(
+      "This item expired after the 10-day backup window and has been removed."
+    );
+  }
+
+  const trashItem = await downloadStorageTrashItem(supabase, entry.path);
+  if (!trashItem) {
+    throw new Error("Trash item payload could not be read.");
+  }
+
+  await restoreItemPayload(supabase, trashItem);
+  await removeStoragePaths(supabase, [entry.path]);
   return trashItem;
 }
 
@@ -578,14 +762,21 @@ export async function deleteTrashRecordPermanently(
   supabase: SupabaseClient,
   trashId: string
 ): Promise<void> {
-  const { error } = await supabase
-    .from("trash_items")
-    .delete()
-    .eq("id", trashId);
+  if (await isSqlTrashTableAvailable(supabase)) {
+    const { error } = await supabase
+      .from("trash_items")
+      .delete()
+      .eq("id", trashId);
 
-  if (error) {
-    throw new Error(`Failed to permanently delete item: ${error.message}`);
+    if (error) {
+      throw new Error(`Failed to permanently delete item: ${error.message}`);
+    }
+    return;
   }
+
+  const entries = await listStorageEntries(supabase);
+  const matching = entries.filter((e) => e.id === trashId).map((e) => e.path);
+  await removeStoragePaths(supabase, matching);
 }
 
 /**
@@ -595,18 +786,28 @@ export async function clearTrashRecords(
   supabase: SupabaseClient,
   category: TrashCategory | "all" = "all"
 ): Promise<number> {
-  let query = supabase.from("trash_items").delete();
+  if (await isSqlTrashTableAvailable(supabase)) {
+    let query = supabase.from("trash_items").delete();
 
-  if (category === "all") {
-    query = query.neq("id", "00000000-0000-0000-0000-000000000000");
-  } else {
-    query = query.eq("category", category);
+    if (category === "all") {
+      query = query.neq("id", "00000000-0000-0000-0000-000000000000");
+    } else {
+      query = query.eq("category", category);
+    }
+
+    const { data, error } = await query.select("id");
+    if (error) {
+      throw new Error(`Failed to empty Trash: ${error.message}`);
+    }
+
+    return data?.length ?? 0;
   }
 
-  const { data, error } = await query.select("id");
-  if (error) {
-    throw new Error(`Failed to empty Trash: ${error.message}`);
-  }
+  const entries = await listStorageEntries(supabase);
+  const targetPaths = entries
+    .filter((e) => category === "all" || e.category === category)
+    .map((e) => e.path);
 
-  return data?.length ?? 0;
+  await removeStoragePaths(supabase, targetPaths);
+  return targetPaths.length;
 }
