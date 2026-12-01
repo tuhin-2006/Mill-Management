@@ -48,6 +48,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import { DepositSortControls } from "@/components/shared/table-filter-bar";
+import { DateDirection } from "@/lib/table-filters";
 import { toast } from "sonner";
 
 type TrashSectionFilter = "all" | TrashCategory;
@@ -283,6 +285,7 @@ export default function TrashPage() {
 
   const [activeSection, setActiveSection] = React.useState<TrashSectionFilter>("all");
   const [searchQuery, setSearchQuery] = React.useState("");
+  const [sortDirection, setSortDirection] = React.useState<DateDirection>("newest");
   const [expandedIds, setExpandedIds] = React.useState<Set<string>>(new Set());
 
   const [busyItemId, setBusyItemId] = React.useState<string | null>(null);
@@ -422,7 +425,7 @@ export default function TrashPage() {
 
   const filteredItems = React.useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return items.filter((item) => {
+    const matched = items.filter((item) => {
       if (activeSection !== "all" && item.category !== activeSection) {
         return false;
       }
@@ -433,7 +436,12 @@ export default function TrashPage() {
         item.category.toLowerCase().includes(q)
       );
     });
-  }, [items, activeSection, searchQuery]);
+    return [...matched].sort((a, b) =>
+      sortDirection === "oldest"
+        ? a.deleted_at.localeCompare(b.deleted_at)
+        : b.deleted_at.localeCompare(a.deleted_at)
+    );
+  }, [items, activeSection, searchQuery, sortDirection]);
 
   const activeSectionMeta = SECTION_LOOKUP[activeSection] || TRASH_SECTIONS[0];
   const activeSectionCount = countsBySection[activeSection] || 0;
@@ -569,23 +577,30 @@ export default function TrashPage() {
               })}
             </div>
 
-            <div className="relative w-full md:w-72">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                placeholder="Search deleted items..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-9 h-9 text-xs sm:text-sm"
+            <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+              <DepositSortControls
+                sortOrder={sortDirection}
+                onSortChange={(o) => setSortDirection(o === "oldest" ? "oldest" : "newest")}
+                allowAmountSort={false}
               />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery("")}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
+              <div className="relative flex-1 md:w-64">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                <Input
+                  placeholder="Search deleted items..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="pl-9 h-9 text-xs sm:text-sm"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery("")}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </CardContent>

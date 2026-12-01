@@ -29,6 +29,14 @@ import {
   syncSsrDashboardCache,
 } from "@/lib/services";
 import { useRealtimeSync } from "@/hooks/use-realtime-sync";
+import { DailyTableFilterBar, DepositSortControls } from "@/components/shared/table-filter-bar";
+import {
+  DailyActivityFilter,
+  DailySortOrder,
+  DepositSortOrder,
+  filterAndSortDailyRows,
+  filterAndSortDeposits,
+} from "@/lib/table-filters";
 import { MemberPersonalStatement } from "@/types";
 import { toast } from "sonner";
 
@@ -47,6 +55,11 @@ export function MemberDashboard({ initialData, ssrNonce }: MemberDashboardProps)
   const [startDate, setStartDate] = React.useState("");
   const [endDate, setEndDate] = React.useState("");
   const [isLoadingRange, setIsLoadingRange] = React.useState(false);
+  const [mealSortOrder, setMealSortOrder] = React.useState<DailySortOrder>("newest");
+  const [mealActivityFilter, setMealActivityFilter] = React.useState<DailyActivityFilter>("all");
+  const [mealSearch, setMealSearch] = React.useState("");
+  const [depositSortOrder, setDepositSortOrder] = React.useState<DepositSortOrder>("newest");
+  const [depositSearch, setDepositSearch] = React.useState("");
 
   const member = data.member;
   const summary = data.summary;
@@ -424,62 +437,90 @@ export function MemberDashboard({ initialData, ssrNonce }: MemberDashboardProps)
                 Chronological listing of your daily lunch and dinner meals with applied unit rates
               </CardDescription>
             </CardHeader>
-            <CardContent>
-              {data.dailyMeals.length === 0 ? (
-                <div className="py-8 text-center text-xs text-muted-foreground">
-                  No meal records recorded yet.
-                </div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs text-left">
-                    <thead>
-                      <tr className="border-b border-border text-muted-foreground uppercase text-[10px] font-semibold">
-                        <th className="py-2.5 px-3">Date</th>
-                        <th className="py-2.5 px-3">Day</th>
-                        <th className="py-2.5 px-3 text-center">Lunch</th>
-                        <th className="py-2.5 px-3 text-center">Dinner</th>
-                        <th className="py-2.5 px-3 text-center">Total Meals</th>
-                        <th className="py-2.5 px-3 text-right">Unit Rate</th>
-                        <th className="py-2.5 px-3 text-right">Cost (BDT)</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-border/60">
-                      {data.dailyMeals.map((row) => (
-                        <tr key={row.meal_date} className="hover:bg-muted/30 transition-colors">
-                          <td className="py-2.5 px-3 font-medium text-foreground">
-                            {formatDate(row.meal_date)}
-                            {row.is_friday && (
-                              <span className="ml-1.5 text-[9px] px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-600 font-semibold">
-                                Friday
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-2.5 px-3 text-muted-foreground">{row.day_name}</td>
-                          <td className="py-2.5 px-3 text-center">{row.lunch > 0 ? row.lunch : "-"}</td>
-                          <td className="py-2.5 px-3 text-center">
-                            {row.is_friday ? (
-                              <span className="text-[10px] text-muted-foreground">Closed</span>
-                            ) : row.dinner > 0 ? (
-                              row.dinner
-                            ) : (
-                              "-"
-                            )}
-                          </td>
-                          <td className="py-2.5 px-3 text-center font-bold text-foreground">
-                            {row.total_meals}
-                          </td>
-                          <td className="py-2.5 px-3 text-right text-muted-foreground">
-                            {formatBDT(row.unit_price)}
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-bold text-foreground">
-                            {formatBDT(row.cost)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+            <CardContent className="space-y-3">
+              {(() => {
+                const visibleMeals = filterAndSortDailyRows(data.dailyMeals, {
+                  sortOrder: mealSortOrder,
+                  activityFilter: mealActivityFilter,
+                  searchQuery: mealSearch,
+                });
+                return (
+                  <>
+                    {data.dailyMeals.length > 0 && (
+                      <DailyTableFilterBar
+                        sortOrder={mealSortOrder}
+                        onSortChange={setMealSortOrder}
+                        activityFilter={mealActivityFilter}
+                        onActivityChange={setMealActivityFilter}
+                        searchQuery={mealSearch}
+                        onSearchChange={setMealSearch}
+                        hasPaymentsFilter={false}
+                        totalCount={data.dailyMeals.length}
+                        filteredCount={visibleMeals.length}
+                      />
+                    )}
+                    {data.dailyMeals.length === 0 ? (
+                      <div className="py-8 text-center text-xs text-muted-foreground">
+                        No meal records recorded yet.
+                      </div>
+                    ) : visibleMeals.length === 0 ? (
+                      <div className="py-8 text-center text-xs text-muted-foreground border border-dashed border-border rounded-xl">
+                        No meal records match the selected filters.
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-xs text-left">
+                          <thead>
+                            <tr className="border-b border-border text-muted-foreground uppercase text-[10px] font-semibold">
+                              <th className="py-2.5 px-3">Date</th>
+                              <th className="py-2.5 px-3">Day</th>
+                              <th className="py-2.5 px-3 text-center">Lunch</th>
+                              <th className="py-2.5 px-3 text-center">Dinner</th>
+                              <th className="py-2.5 px-3 text-center">Total Meals</th>
+                              <th className="py-2.5 px-3 text-right">Unit Rate</th>
+                              <th className="py-2.5 px-3 text-right">Cost (BDT)</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-border/60">
+                            {visibleMeals.map((row) => (
+                              <tr key={row.meal_date} className="hover:bg-muted/30 transition-colors">
+                                <td className="py-2.5 px-3 font-medium text-foreground">
+                                  {formatDate(row.meal_date)}
+                                  {row.is_friday && (
+                                    <span className="ml-1.5 text-[9px] px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-600 font-semibold">
+                                      Friday
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-3 text-muted-foreground">{row.day_name}</td>
+                                <td className="py-2.5 px-3 text-center">{row.lunch > 0 ? row.lunch : "-"}</td>
+                                <td className="py-2.5 px-3 text-center">
+                                  {row.is_friday ? (
+                                    <span className="text-[10px] text-muted-foreground">Closed</span>
+                                  ) : row.dinner > 0 ? (
+                                    row.dinner
+                                  ) : (
+                                    "-"
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-3 text-center font-bold text-foreground">
+                                  {row.total_meals}
+                                </td>
+                                <td className="py-2.5 px-3 text-right text-muted-foreground">
+                                  {formatBDT(row.unit_price)}
+                                </td>
+                                <td className="py-2.5 px-3 text-right font-bold text-foreground">
+                                  {formatBDT(row.cost)}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
             </CardContent>
           </Card>
         )}
@@ -487,14 +528,27 @@ export function MemberDashboard({ initialData, ssrNonce }: MemberDashboardProps)
         {/* Tab 2: Deposit Ledger Table */}
         {(activeTab === "all" || activeTab === "deposits") && (
           <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base flex items-center gap-2">
-                <Wallet className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                <span>My Deposit History</span>
-              </CardTitle>
-              <CardDescription>
-                Verified funds credited towards your mess account
-              </CardDescription>
+            <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3">
+              <div>
+                <CardTitle className="text-base flex items-center gap-2">
+                  <Wallet className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                  <span>My Deposit History</span>
+                </CardTitle>
+                <CardDescription>
+                  Verified funds credited towards your mess account
+                </CardDescription>
+              </div>
+              {data.deposits.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <DepositSortControls sortOrder={depositSortOrder} onSortChange={setDepositSortOrder} />
+                  <Input
+                    placeholder="Search note or date..."
+                    value={depositSearch}
+                    onChange={(e) => setDepositSearch(e.target.value)}
+                    className="h-8 text-xs w-40"
+                  />
+                </div>
+              )}
             </CardHeader>
             <CardContent>
               {data.deposits.length === 0 ? (
@@ -502,32 +556,47 @@ export function MemberDashboard({ initialData, ssrNonce }: MemberDashboardProps)
                   No deposits recorded yet. Please submit your funds to the mess administrator.
                 </div>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs text-left">
-                    <thead>
-                      <tr className="border-b border-border text-muted-foreground uppercase text-[10px] font-semibold">
-                        <th className="py-2.5 px-3">Deposit Date</th>
-                        <th className="py-2.5 px-3">Note / Reference</th>
-                        <th className="py-2.5 px-3 text-right">Amount (BDT)</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-border/60">
-                      {data.deposits.map((d) => (
-                        <tr key={d.id} className="hover:bg-muted/30 transition-colors">
-                          <td className="py-2.5 px-3 font-medium text-foreground">
-                            {formatDate(d.deposit_date)}
-                          </td>
-                          <td className="py-2.5 px-3 text-muted-foreground">
-                            {d.note || "Regular Mess Deposit"}
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-bold text-emerald-600 dark:text-emerald-400 text-sm">
-                            +{formatBDT(d.amount)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                (() => {
+                  const visibleDeposits = filterAndSortDeposits(data.deposits, {
+                    sortOrder: depositSortOrder,
+                    searchQuery: depositSearch,
+                  });
+                  if (visibleDeposits.length === 0) {
+                    return (
+                      <div className="py-8 text-center text-xs text-muted-foreground border border-dashed border-border rounded-xl">
+                        No deposits match your search.
+                      </div>
+                    );
+                  }
+                  return (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs text-left">
+                        <thead>
+                          <tr className="border-b border-border text-muted-foreground uppercase text-[10px] font-semibold">
+                            <th className="py-2.5 px-3">Deposit Date</th>
+                            <th className="py-2.5 px-3">Note / Reference</th>
+                            <th className="py-2.5 px-3 text-right">Amount (BDT)</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border/60">
+                          {visibleDeposits.map((d) => (
+                            <tr key={d.id} className="hover:bg-muted/30 transition-colors">
+                              <td className="py-2.5 px-3 font-medium text-foreground">
+                                {formatDate(d.deposit_date)}
+                              </td>
+                              <td className="py-2.5 px-3 text-muted-foreground">
+                                {d.note || "Regular Mess Deposit"}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-bold text-emerald-600 dark:text-emerald-400 text-sm">
+                                +{formatBDT(d.amount)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  );
+                })()
               )}
             </CardContent>
           </Card>

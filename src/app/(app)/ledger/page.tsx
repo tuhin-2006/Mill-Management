@@ -25,6 +25,21 @@ import { createClient } from "@/lib/supabase/client";
 import { getPeriodLedgerReport, getCachedItem } from "@/lib/services";
 import { useRealtimeSync } from "@/hooks/use-realtime-sync";
 import {
+  DailyTableFilterBar,
+  DepositSortControls,
+  MemberTableFilterBar,
+} from "@/components/shared/table-filter-bar";
+import {
+  DailyActivityFilter,
+  DailySortOrder,
+  DepositSortOrder,
+  MemberBalanceFilter,
+  MemberSortOrder,
+  filterAndSortDailyRows,
+  filterAndSortDeposits,
+  filterAndSortMembers,
+} from "@/lib/table-filters";
+import {
   formatBDT,
   formatDate,
   formatFullDate,
@@ -90,6 +105,13 @@ function LedgerPageContent() {
   const [expandedDates, setExpandedDates] = React.useState<Set<string>>(new Set());
   const [paymentSearch, setPaymentSearch] = React.useState("");
   const [paymentViewMode, setPaymentViewMode] = React.useState<"grouped" | "individual">("grouped");
+  const [dailySortOrder, setDailySortOrder] = React.useState<DailySortOrder>("newest");
+  const [dailyActivityFilter, setDailyActivityFilter] = React.useState<DailyActivityFilter>("all");
+  const [dailySearch, setDailySearch] = React.useState("");
+  const [paymentSortOrder, setPaymentSortOrder] = React.useState<DepositSortOrder>("newest");
+  const [memberStatusFilter, setMemberStatusFilter] = React.useState<MemberBalanceFilter>("all");
+  const [memberSortOrder, setMemberSortOrder] = React.useState<MemberSortOrder>("name_asc");
+  const [memberSearch, setMemberSearch] = React.useState("");
 
   const [report, setReport] = React.useState<PeriodLedgerReport | null>(() => {
     const initialKey = `period_ledger_${defaultRange.startDate || "all"}_${defaultRange.endDate || "all"}_${initialMember || "all"}`;
@@ -172,8 +194,32 @@ function LedgerPageContent() {
   };
 
   // Export Daily Ledger CSV
+  // Filtered & Sorted Daily Rows (Newest First selected by default)
+  const filteredDailyRows = React.useMemo(() => {
+    return filterAndSortDailyRows(report?.dailyRows || [], {
+      sortOrder: dailySortOrder,
+      activityFilter: dailyActivityFilter,
+      searchQuery: dailySearch,
+    });
+  }, [report?.dailyRows, dailySortOrder, dailyActivityFilter, dailySearch]);
+
+  // Filtered & Sorted Member Statements
+  const filteredMemberStatements = React.useMemo(() => {
+    return filterAndSortMembers(
+      (report?.memberStatements || []).map((ms) => ({ ...ms, name: ms.member_name })),
+      {
+        sortOrder: memberSortOrder,
+        statusFilter: memberStatusFilter,
+        searchQuery: memberSearch,
+        getBalance: (ms) => ms.closing_balance,
+        getCost: (ms) => ms.period_cost,
+        getMeals: (ms) => ms.period_meals,
+      }
+    );
+  }, [report?.memberStatements, memberSortOrder, memberStatusFilter, memberSearch]);
+
   const handleExportDailyCSV = () => {
-    if (!report || report.dailyRows.length === 0) {
+    if (filteredDailyRows.length === 0) {
       toast.info("No daily meal records to export for this period.");
       return;
     }
@@ -192,7 +238,7 @@ function LedgerPageContent() {
       "Running Balance (BDT)",
     ];
 
-    const rows = report.dailyRows.map((r) => [
+    const rows = filteredDailyRows.map((r) => [
       r.meal_date,
       r.day_name,
       r.is_friday ? "Yes" : "No",
@@ -211,10 +257,17 @@ function LedgerPageContent() {
     toast.success("Daily running ledger exported to CSV successfully.");
   };
 
+  // Filtered & Sorted Payments
+  const filteredPayments = React.useMemo(() => {
+    return filterAndSortDeposits(report?.paymentTransactions || [], {
+      sortOrder: paymentSortOrder,
+      searchQuery: paymentSearch,
+    });
+  }, [report?.paymentTransactions, paymentSortOrder, paymentSearch]);
+
   // Export Payments CSV
   const handleExportPaymentsCSV = () => {
-    const payments = report?.paymentTransactions || [];
-    if (payments.length === 0) {
+    if (filteredPayments.length === 0) {
       toast.info("No payment transactions to export for this period.");
       return;
     }
@@ -227,7 +280,7 @@ function LedgerPageContent() {
       "Recorded Timestamp",
     ];
 
-    const rows = payments.map((p) => [
+    const rows = filteredPayments.map((p) => [
       p.deposit_date,
       p.member_name,
       p.amount,
@@ -240,20 +293,7 @@ function LedgerPageContent() {
     toast.success("Payment details exported to CSV successfully.");
   };
 
-  // Filtered Payments
-  const filteredPayments = React.useMemo(() => {
-    const list = report?.paymentTransactions || [];
-    if (!paymentSearch.trim()) return list;
-    const q = paymentSearch.toLowerCase();
-    return list.filter(
-      (p) =>
-        p.member_name.toLowerCase().includes(q) ||
-        (p.note && p.note.toLowerCase().includes(q)) ||
-        p.deposit_date.includes(q)
-    );
-  }, [report?.paymentTransactions, paymentSearch]);
-
-  // Date-wise Aggregated Payments (Calculated dynamically so it obeys search and filters)
+  // Date-wise Aggregated Payments (Obeys search & sort controls)
   const filteredDateGroupedPayments: DateGroupedPayment[] = React.useMemo(() => {
     const map = new Map<string, { total_amount: number; payments: PeriodPaymentRecord[] }>();
     for (const p of filteredPayments) {
@@ -262,17 +302,27 @@ function LedgerPageContent() {
       existing.payments.push(p);
       map.set(p.deposit_date, existing);
     }
-    return Array.from(map.entries())
-      .map(([date, grp]) => ({
-        deposit_date: date,
-        day_name: getWeekdayName(date),
-        is_friday: isFridayDate(date),
-        total_amount: grp.total_amount,
-        payment_count: grp.payments.length,
-        payments: grp.payments,
-      }))
-      .sort((a, b) => b.deposit_date.localeCompare(a.deposit_date));
-  }, [filteredPayments]);
+    const grouped = Array.from(map.entries()).map(([date, grp]) => ({
+      deposit_date: date,
+      day_name: getWeekdayName(date),
+      is_friday: isFridayDate(date),
+      total_amount: grp.total_amount,
+      payment_count: grp.payments.length,
+      payments: grp.payments,
+    }));
+
+    grouped.sort((a, b) => {
+      if (paymentSortOrder === "oldest") return a.deposit_date.localeCompare(b.deposit_date);
+      if (paymentSortOrder === "amount_desc") {
+        return b.total_amount - a.total_amount || b.deposit_date.localeCompare(a.deposit_date);
+      }
+      if (paymentSortOrder === "amount_asc") {
+        return a.total_amount - b.total_amount || b.deposit_date.localeCompare(a.deposit_date);
+      }
+      return b.deposit_date.localeCompare(a.deposit_date);
+    });
+    return grouped;
+  }, [filteredPayments, paymentSortOrder]);
 
   const isPreviousDue = (report?.opening.balance ?? 0) < 0;
   const isClosingPositive = (report?.closing.balance ?? 0) >= 0;
@@ -681,11 +731,26 @@ function LedgerPageContent() {
               </div>
               {report && (
                 <Badge variant="outline" className="text-xs self-start sm:self-auto">
-                  {report.dailyRows.length} Days Recorded
+                  {filteredDailyRows.length === report.dailyRows.length
+                    ? `${report.dailyRows.length} Days Recorded`
+                    : `${filteredDailyRows.length} / ${report.dailyRows.length} Days`}
                 </Badge>
               )}
             </CardHeader>
-          <CardContent className="pt-4">
+          <CardContent className="pt-4 space-y-3">
+            {!isLoading && report && report.dailyRows.length > 0 && (
+              <DailyTableFilterBar
+                sortOrder={dailySortOrder}
+                onSortChange={setDailySortOrder}
+                activityFilter={dailyActivityFilter}
+                onActivityChange={setDailyActivityFilter}
+                searchQuery={dailySearch}
+                onSearchChange={setDailySearch}
+                hasPaymentsFilter={true}
+                totalCount={report.dailyRows.length}
+                filteredCount={filteredDailyRows.length}
+              />
+            )}
             {isLoading ? (
               <div className="py-16 text-center text-sm text-muted-foreground flex flex-col items-center justify-center gap-2">
                 <div className="h-6 w-6 border-2 border-primary border-t-transparent rounded-full animate-spin" />
@@ -694,6 +759,10 @@ function LedgerPageContent() {
             ) : !report || report.dailyRows.length === 0 ? (
               <div className="py-12 text-center text-xs text-muted-foreground">
                 No daily meal entries found in this selected period.
+              </div>
+            ) : filteredDailyRows.length === 0 ? (
+              <div className="py-12 text-center text-xs text-muted-foreground border border-dashed border-border rounded-xl">
+                No days match the selected filter criteria.
               </div>
             ) : (
               <div className="space-y-3">
@@ -714,7 +783,7 @@ function LedgerPageContent() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border">
-                      {report.dailyRows.map((row) => {
+                      {filteredDailyRows.map((row) => {
                         const isExpanded = expandedDates.has(row.meal_date);
                         const hasDeposits = (row.daily_deposit ?? 0) > 0;
                         const prevBal = row.previous_day_balance ?? 0;
@@ -914,7 +983,7 @@ function LedgerPageContent() {
 
                 {/* Mobile & Tablet Card View */}
                 <div className="lg:hidden space-y-3">
-                  {report.dailyRows.map((row) => {
+                  {filteredDailyRows.map((row) => {
                     const isExpanded = expandedDates.has(row.meal_date);
                     const prevBal = row.previous_day_balance ?? 0;
                     const runBal = row.running_balance ?? 0;
@@ -1115,6 +1184,11 @@ function LedgerPageContent() {
                   একক তালিকা
                 </button>
               </div>
+
+              <DepositSortControls
+                sortOrder={paymentSortOrder}
+                onSortChange={setPaymentSortOrder}
+              />
 
               <Badge variant="outline" className="text-xs shrink-0">
                 {paymentViewMode === "grouped"
@@ -1450,6 +1524,11 @@ function LedgerPageContent() {
                 </button>
               </div>
 
+              <DepositSortControls
+                sortOrder={paymentSortOrder}
+                onSortChange={setPaymentSortOrder}
+              />
+
               <Badge variant="outline" className="text-xs shrink-0">
                 {paymentViewMode === "grouped"
                   ? `${filteredDateGroupedPayments.length} Payment Days`
@@ -1732,7 +1811,19 @@ function LedgerPageContent() {
               </Badge>
             )}
           </CardHeader>
-          <CardContent className="pt-4">
+          <CardContent className="pt-4 space-y-3">
+            {!isLoading && report?.memberStatements && report.memberStatements.length > 0 && (
+              <MemberTableFilterBar
+                statusFilter={memberStatusFilter}
+                onStatusChange={setMemberStatusFilter}
+                sortOrder={memberSortOrder}
+                onSortChange={setMemberSortOrder}
+                searchQuery={memberSearch}
+                onSearchChange={setMemberSearch}
+                totalCount={report.memberStatements.length}
+                filteredCount={filteredMemberStatements.length}
+              />
+            )}
             {isLoading ? (
               <div className="py-16 text-center text-sm text-muted-foreground flex flex-col items-center justify-center gap-2">
                 <div className="h-6 w-6 border-2 border-primary border-t-transparent rounded-full animate-spin" />
@@ -1741,6 +1832,10 @@ function LedgerPageContent() {
             ) : !report?.memberStatements || report.memberStatements.length === 0 ? (
               <div className="py-12 text-center text-xs text-muted-foreground">
                 No member records found.
+              </div>
+            ) : filteredMemberStatements.length === 0 ? (
+              <div className="py-12 text-center text-xs text-muted-foreground border border-dashed border-border rounded-xl">
+                No members match the selected filter.
               </div>
             ) : (
               <div className="space-y-3">
@@ -1760,7 +1855,7 @@ function LedgerPageContent() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border">
-                      {report.memberStatements.map((ms) => {
+                      {filteredMemberStatements.map((ms) => {
                         const isClosingPositive = ms.closing_balance >= 0;
                         const isPrevPositive = ms.previous_balance >= 0;
 
@@ -1844,7 +1939,7 @@ function LedgerPageContent() {
 
                 {/* Mobile Phone Card View */}
                 <div className="sm:hidden space-y-2.5">
-                  {report.memberStatements.map((ms) => {
+                  {filteredMemberStatements.map((ms) => {
                     const isClosingPositive = ms.closing_balance >= 0;
                     const isPrevPositive = ms.previous_balance >= 0;
 

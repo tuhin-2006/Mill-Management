@@ -29,6 +29,14 @@ import {
   syncSsrDashboardCache,
 } from "@/lib/services";
 import { useRealtimeSync } from "@/hooks/use-realtime-sync";
+import { DailyTableFilterBar, DepositSortControls } from "@/components/shared/table-filter-bar";
+import {
+  DailyActivityFilter,
+  DailySortOrder,
+  DepositSortOrder,
+  filterAndSortDailyRows,
+  filterAndSortDeposits,
+} from "@/lib/table-filters";
 import { GroupAggregateReport } from "@/types";
 import { toast } from "sonner";
 
@@ -46,6 +54,10 @@ export function GroupLedgerViewerDashboard({ initialReport, ssrNonce }: ViewerDa
   const [startDate, setStartDate] = React.useState("");
   const [endDate, setEndDate] = React.useState("");
   const [isLoadingRange, setIsLoadingRange] = React.useState(false);
+  const [dailySortOrder, setDailySortOrder] = React.useState<DailySortOrder>("newest");
+  const [dailyActivityFilter, setDailyActivityFilter] = React.useState<DailyActivityFilter>("all");
+  const [dailySearch, setDailySearch] = React.useState("");
+  const [paymentSortOrder, setPaymentSortOrder] = React.useState<DepositSortOrder>("newest");
 
   const fetchAggregate = React.useCallback(async (start?: string, end?: string) => {
     try {
@@ -119,6 +131,20 @@ export function GroupLedgerViewerDashboard({ initialReport, ssrNonce }: ViewerDa
   const isPreviousDue = (opening?.balance ?? 0) < 0;
   const isClosingPositive = (closing?.balance ?? lifetime.balance) >= 0;
 
+  const filteredDailyRows = React.useMemo(() => {
+    return filterAndSortDailyRows(report.daily_rows || [], {
+      sortOrder: dailySortOrder,
+      activityFilter: dailyActivityFilter,
+      searchQuery: dailySearch,
+    });
+  }, [report.daily_rows, dailySortOrder, dailyActivityFilter, dailySearch]);
+
+  const filteredDailyPayments = React.useMemo(() => {
+    return filterAndSortDeposits(report.daily_payments || [], {
+      sortOrder: paymentSortOrder,
+    });
+  }, [report.daily_payments, paymentSortOrder]);
+
   // Export aggregate records to CSV
   const handleExportCSV = () => {
     try {
@@ -133,7 +159,7 @@ export function GroupLedgerViewerDashboard({ initialReport, ssrNonce }: ViewerDa
         "Collected Deposits (BDT)",
         "Running Bal (BDT)",
       ];
-      const rows = report.daily_rows.map((r) => [
+      const rows = filteredDailyRows.map((r) => [
         r.meal_date,
         r.day_name,
         (r.previous_day_balance ?? 0).toString(),
@@ -445,14 +471,33 @@ export function GroupLedgerViewerDashboard({ initialReport, ssrNonce }: ViewerDa
               </CardDescription>
             </div>
             <Badge variant="outline" className="text-xs shrink-0 self-start sm:self-auto">
-              {report.daily_rows.length} Days Recorded
+              {filteredDailyRows.length === report.daily_rows.length
+                ? `${report.daily_rows.length} Days Recorded`
+                : `${filteredDailyRows.length} / ${report.daily_rows.length} Days`}
             </Badge>
           </div>
         </CardHeader>
-        <CardContent className="pt-4">
+        <CardContent className="pt-4 space-y-3">
+          {report.daily_rows.length > 0 && (
+            <DailyTableFilterBar
+              sortOrder={dailySortOrder}
+              onSortChange={setDailySortOrder}
+              activityFilter={dailyActivityFilter}
+              onActivityChange={setDailyActivityFilter}
+              searchQuery={dailySearch}
+              onSearchChange={setDailySearch}
+              hasPaymentsFilter={true}
+              totalCount={report.daily_rows.length}
+              filteredCount={filteredDailyRows.length}
+            />
+          )}
           {report.daily_rows.length === 0 ? (
             <div className="py-8 text-center text-xs text-muted-foreground">
               No ledger records found for this period.
+            </div>
+          ) : filteredDailyRows.length === 0 ? (
+            <div className="py-8 text-center text-xs text-muted-foreground border border-dashed border-border rounded-xl">
+              No days match the selected filter criteria.
             </div>
           ) : (
             <div className="space-y-3">
@@ -472,7 +517,7 @@ export function GroupLedgerViewerDashboard({ initialReport, ssrNonce }: ViewerDa
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {report.daily_rows.map((row) => {
+                    {filteredDailyRows.map((row) => {
                       const prevBal = row.previous_day_balance ?? 0;
                       const runBal = row.running_balance ?? 0;
 
@@ -560,7 +605,7 @@ export function GroupLedgerViewerDashboard({ initialReport, ssrNonce }: ViewerDa
 
               {/* Mobile Phone Card View */}
               <div className="sm:hidden space-y-3">
-                {report.daily_rows.map((row) => {
+                {filteredDailyRows.map((row) => {
                   const prevBal = row.previous_day_balance ?? 0;
                   const runBal = row.running_balance ?? 0;
 
@@ -659,9 +704,15 @@ export function GroupLedgerViewerDashboard({ initialReport, ssrNonce }: ViewerDa
             </CardDescription>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {(report.daily_payments?.length || 0) > 0 && (
+              <DepositSortControls
+                sortOrder={paymentSortOrder}
+                onSortChange={setPaymentSortOrder}
+              />
+            )}
             <Badge variant="outline" className="text-xs shrink-0">
-              {report.daily_payments?.length || 0} Payment Days
+              {filteredDailyPayments.length} Payment Days
             </Badge>
             <Badge
               variant="success"
@@ -693,7 +744,7 @@ export function GroupLedgerViewerDashboard({ initialReport, ssrNonce }: ViewerDa
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {report.daily_payments.map((p) => (
+                    {filteredDailyPayments.map((p) => (
                       <tr key={p.deposit_date} className="hover:bg-muted/30 transition-colors">
                         <td className="py-3.5 px-3.5 font-medium text-foreground whitespace-nowrap">
                           <div className="flex items-center gap-1.5">
@@ -729,7 +780,7 @@ export function GroupLedgerViewerDashboard({ initialReport, ssrNonce }: ViewerDa
 
               {/* Mobile Phone Card View */}
               <div className="sm:hidden space-y-2.5">
-                {report.daily_payments.map((p) => (
+                {filteredDailyPayments.map((p) => (
                   <div
                     key={p.deposit_date}
                     className="p-3.5 rounded-xl border border-border bg-card shadow-2xs space-y-2"

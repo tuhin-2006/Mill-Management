@@ -18,6 +18,14 @@ import { createClient } from "@/lib/supabase/client";
 import { getCurrentUserProfile, getPeriodLedgerReport, getCachedItem } from "@/lib/services";
 import { useRealtimeSync } from "@/hooks/use-realtime-sync";
 import { useRealtime } from "@/lib/realtime/realtime-provider";
+import { DailyTableFilterBar, DepositSortControls } from "@/components/shared/table-filter-bar";
+import {
+  DailyActivityFilter,
+  DailySortOrder,
+  DepositSortOrder,
+  filterAndSortDailyRows,
+  filterAndSortDeposits,
+} from "@/lib/table-filters";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardHeader, CardTitle, CardContent, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -43,6 +51,10 @@ export default function MyMealsPage() {
   const { memberId: contextMemberId, userRole: contextRole } = useRealtime();
   const [paymentSearch, setPaymentSearch] = React.useState("");
   const [paymentViewMode, setPaymentViewMode] = React.useState<"grouped" | "individual">("grouped");
+  const [dailySortOrder, setDailySortOrder] = React.useState<DailySortOrder>("newest");
+  const [dailyActivityFilter, setDailyActivityFilter] = React.useState<DailyActivityFilter>("all");
+  const [dailySearch, setDailySearch] = React.useState("");
+  const [paymentSortOrder, setPaymentSortOrder] = React.useState<DepositSortOrder>("newest");
 
   const [activePreset, setActivePreset] = React.useState<DatePreset | "custom">("this_month");
   const defaultRange = React.useMemo(() => getPresetDateRange("this_month"), []);
@@ -139,8 +151,16 @@ export default function MyMealsPage() {
     setEndDate(e.target.value);
   };
 
+  const filteredDailyRows = React.useMemo(() => {
+    return filterAndSortDailyRows(report?.dailyRows || [], {
+      sortOrder: dailySortOrder,
+      activityFilter: dailyActivityFilter,
+      searchQuery: dailySearch,
+    });
+  }, [report?.dailyRows, dailySortOrder, dailyActivityFilter, dailySearch]);
+
   const handleExportCSV = () => {
-    if (!report || report.dailyRows.length === 0) {
+    if (filteredDailyRows.length === 0) {
       toast.info("No meal records to export.");
       return;
     }
@@ -155,7 +175,7 @@ export default function MyMealsPage() {
       "Payments Received (BDT)",
       "Running Bal (BDT)",
     ];
-    const rows = report.dailyRows.map((r) => [
+    const rows = filteredDailyRows.map((r) => [
       r.meal_date,
       r.day_name,
       (r.previous_day_balance ?? 0).toString(),
@@ -173,17 +193,13 @@ export default function MyMealsPage() {
   const isPreviousDue = (report?.opening.balance ?? 0) < 0;
   const isClosingPositive = (report?.closing.balance ?? 0) >= 0;
 
-  // Filtered Payments
+  // Filtered & Sorted Payments
   const filteredPayments = React.useMemo(() => {
-    const list = report?.paymentTransactions || [];
-    if (!paymentSearch.trim()) return list;
-    const q = paymentSearch.toLowerCase();
-    return list.filter(
-      (p) =>
-        (p.note && p.note.toLowerCase().includes(q)) ||
-        p.deposit_date.includes(q)
-    );
-  }, [report?.paymentTransactions, paymentSearch]);
+    return filterAndSortDeposits(report?.paymentTransactions || [], {
+      sortOrder: paymentSortOrder,
+      searchQuery: paymentSearch,
+    });
+  }, [report?.paymentTransactions, paymentSortOrder, paymentSearch]);
 
   // Date-wise Aggregated Payments
   const filteredDateGroupedPayments: DateGroupedPayment[] = React.useMemo(() => {
@@ -194,17 +210,27 @@ export default function MyMealsPage() {
       existing.payments.push(p);
       map.set(p.deposit_date, existing);
     }
-    return Array.from(map.entries())
-      .map(([date, grp]) => ({
-        deposit_date: date,
-        day_name: getWeekdayName(date),
-        is_friday: isFridayDate(date),
-        total_amount: grp.total_amount,
-        payment_count: grp.payments.length,
-        payments: grp.payments,
-      }))
-      .sort((a, b) => b.deposit_date.localeCompare(a.deposit_date));
-  }, [filteredPayments]);
+    const grouped = Array.from(map.entries()).map(([date, grp]) => ({
+      deposit_date: date,
+      day_name: getWeekdayName(date),
+      is_friday: isFridayDate(date),
+      total_amount: grp.total_amount,
+      payment_count: grp.payments.length,
+      payments: grp.payments,
+    }));
+
+    grouped.sort((a, b) => {
+      if (paymentSortOrder === "oldest") return a.deposit_date.localeCompare(b.deposit_date);
+      if (paymentSortOrder === "amount_desc") {
+        return b.total_amount - a.total_amount || b.deposit_date.localeCompare(a.deposit_date);
+      }
+      if (paymentSortOrder === "amount_asc") {
+        return a.total_amount - b.total_amount || b.deposit_date.localeCompare(a.deposit_date);
+      }
+      return b.deposit_date.localeCompare(a.deposit_date);
+    });
+    return grouped;
+  }, [filteredPayments, paymentSortOrder]);
 
   return (
     <div className="space-y-6">
@@ -471,11 +497,26 @@ export default function MyMealsPage() {
           </div>
           {report && (
             <Badge variant="outline" className="text-xs self-start sm:self-auto">
-              {report.dailyRows.length} Days Recorded
+              {filteredDailyRows.length === report.dailyRows.length
+                ? `${report.dailyRows.length} Days Recorded`
+                : `${filteredDailyRows.length} / ${report.dailyRows.length} Days`}
             </Badge>
           )}
         </CardHeader>
-        <CardContent className="pt-4">
+        <CardContent className="pt-4 space-y-3">
+          {!isLoading && report && report.dailyRows.length > 0 && (
+            <DailyTableFilterBar
+              sortOrder={dailySortOrder}
+              onSortChange={setDailySortOrder}
+              activityFilter={dailyActivityFilter}
+              onActivityChange={setDailyActivityFilter}
+              searchQuery={dailySearch}
+              onSearchChange={setDailySearch}
+              hasPaymentsFilter={true}
+              totalCount={report.dailyRows.length}
+              filteredCount={filteredDailyRows.length}
+            />
+          )}
           {isLoading ? (
             <div className="py-16 text-center text-sm text-muted-foreground flex flex-col items-center justify-center gap-2">
               <div className="h-6 w-6 border-2 border-primary border-t-transparent rounded-full animate-spin" />
@@ -484,6 +525,10 @@ export default function MyMealsPage() {
           ) : !report || report.dailyRows.length === 0 ? (
             <div className="py-12 text-center text-xs text-muted-foreground">
               No daily meal entries found in this selected period.
+            </div>
+          ) : filteredDailyRows.length === 0 ? (
+            <div className="py-12 text-center text-xs text-muted-foreground border border-dashed border-border rounded-xl">
+              No days match the selected filter criteria.
             </div>
           ) : (
             <div className="space-y-3">
@@ -503,7 +548,7 @@ export default function MyMealsPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {report.dailyRows.map((row) => {
+                    {filteredDailyRows.map((row) => {
                       const hasDeposits = (row.daily_deposit ?? 0) > 0;
                       const prevBal = row.previous_day_balance ?? 0;
                       const runBal = row.running_balance ?? 0;
@@ -588,7 +633,7 @@ export default function MyMealsPage() {
 
               {/* Mobile Phone Card View */}
               <div className="lg:hidden space-y-3">
-                {report.dailyRows.map((row) => {
+                {filteredDailyRows.map((row) => {
                   const prevBal = row.previous_day_balance ?? 0;
                   const runBal = row.running_balance ?? 0;
                   const hasDeposits = (row.daily_deposit ?? 0) > 0;
@@ -724,6 +769,11 @@ export default function MyMealsPage() {
                 একক তালিকা
               </button>
             </div>
+
+            <DepositSortControls
+              sortOrder={paymentSortOrder}
+              onSortChange={setPaymentSortOrder}
+            />
 
             <Badge variant="outline" className="text-xs shrink-0">
               {paymentViewMode === "grouped"

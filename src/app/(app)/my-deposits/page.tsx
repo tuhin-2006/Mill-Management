@@ -2,11 +2,13 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Wallet, Calendar, Filter, RotateCcw, Download } from "lucide-react";
+import { Wallet, Calendar, Filter, RotateCcw, Download, Search, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { getCurrentUserProfile, getMemberPersonalStatement, getCachedItem } from "@/lib/services";
 import { useRealtimeSync } from "@/hooks/use-realtime-sync";
 import { useRealtime } from "@/lib/realtime/realtime-provider";
+import { DepositSortControls } from "@/components/shared/table-filter-bar";
+import { DepositSortOrder, filterAndSortDeposits } from "@/lib/table-filters";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardHeader, CardTitle, CardContent, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -26,6 +28,8 @@ export default function MyDepositsPage() {
   const [activePreset, setActivePreset] = React.useState<DatePreset | "custom">("all");
   const [startDate, setStartDate] = React.useState("");
   const [endDate, setEndDate] = React.useState("");
+  const [sortOrder, setSortOrder] = React.useState<DepositSortOrder>("newest");
+  const [depositSearch, setDepositSearch] = React.useState("");
 
   const [statement, setStatement] = React.useState<MemberPersonalStatement | null>(() => {
     if (!memberId) return null;
@@ -314,14 +318,40 @@ export default function MyDepositsPage() {
       </div>
 
       <Card>
-        <CardHeader>
-          <CardTitle className="text-base flex items-center gap-2">
-            <Wallet className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-            <span>Deposit History</span>
-          </CardTitle>
-          <CardDescription>
-            Chronological records of all payments acknowledged by the administrator
-          </CardDescription>
+        <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <CardTitle className="text-base flex items-center gap-2">
+              <Wallet className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+              <span>Deposit History</span>
+            </CardTitle>
+            <CardDescription>
+              Chronological records of all payments acknowledged by the administrator
+            </CardDescription>
+          </div>
+          {statement && statement.deposits.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <DepositSortControls sortOrder={sortOrder} onSortChange={setSortOrder} />
+              <div className="relative w-full sm:w-44">
+                <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  placeholder="Search note or date..."
+                  value={depositSearch}
+                  onChange={(e) => setDepositSearch(e.target.value)}
+                  className="h-8 pl-8 pr-7 text-xs"
+                />
+                {depositSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setDepositSearch("")}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                    aria-label="Clear search"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         </CardHeader>
         <CardContent>
           {isLoading ? (
@@ -334,6 +364,19 @@ export default function MyDepositsPage() {
               No deposit records logged for this selected period.
             </div>
           ) : (
+            (() => {
+              const visibleDeposits = filterAndSortDeposits(statement.deposits, {
+                sortOrder,
+                searchQuery: depositSearch,
+              });
+              if (visibleDeposits.length === 0) {
+                return (
+                  <div className="py-8 text-center text-xs text-muted-foreground border border-dashed border-border rounded-xl">
+                    No deposit records match your search.
+                  </div>
+                );
+              }
+              return (
             <div className="space-y-2.5">
               {/* Desktop / Tablet Table View */}
               <div className="hidden sm:block overflow-x-auto">
@@ -346,7 +389,7 @@ export default function MyDepositsPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/60">
-                    {statement.deposits.map((d) => (
+                    {visibleDeposits.map((d) => (
                       <tr key={d.id} className="hover:bg-muted/30 transition-colors">
                         <td className="py-2.5 px-3 font-medium text-foreground">
                           {formatDate(d.deposit_date)}
@@ -365,7 +408,7 @@ export default function MyDepositsPage() {
 
               {/* Mobile Phone Card View */}
               <div className="sm:hidden space-y-2">
-                {statement.deposits.map((d) => (
+                {visibleDeposits.map((d) => (
                   <div
                     key={d.id}
                     className="p-3 rounded-xl border border-border bg-card/60 shadow-2xs space-y-1.5"
@@ -385,6 +428,8 @@ export default function MyDepositsPage() {
                 ))}
               </div>
             </div>
+              );
+            })()
           )}
         </CardContent>
       </Card>

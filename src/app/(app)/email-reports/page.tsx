@@ -48,6 +48,8 @@ import {
   getBanglaWeekdayName,
 } from "@/lib/date";
 import { Member, Settings, EmailLog } from "@/types";
+import { DepositSortControls } from "@/components/shared/table-filter-bar";
+import { DateDirection } from "@/lib/table-filters";
 import { toast } from "sonner";
 
 export default function EmailReportsPage() {
@@ -176,6 +178,7 @@ export default function EmailReportsPage() {
   // Logs search and filter
   const [logFilter, setLogFilter] = React.useState<"all" | "sent" | "failed" | "skipped_duplicate">("all");
   const [logSearch, setLogSearch] = React.useState("");
+  const [logSortDirection, setLogSortDirection] = React.useState<DateDirection>("newest");
 
   // Log delete and clear states
   const [isDeletingLogId, setIsDeletingLogId] = React.useState<string | null>(null);
@@ -401,9 +404,9 @@ export default function EmailReportsPage() {
   const isAutoEnabled = Boolean(settings?.auto_email_enabled);
   const membersWithEmail = members.filter((m) => m.email && m.email.trim());
 
-  // Filter logs
+  // Filter & sort logs (keeping Newest First default)
   const filteredLogs = React.useMemo(() => {
-    return logs.filter((log) => {
+    const matched = logs.filter((log) => {
       const matchesFilter = logFilter === "all" || log.status === logFilter;
       const matchesSearch =
         !logSearch.trim() ||
@@ -411,7 +414,12 @@ export default function EmailReportsPage() {
         log.recipient_type.toLowerCase().includes(logSearch.toLowerCase().trim());
       return matchesFilter && matchesSearch;
     });
-  }, [logs, logFilter, logSearch]);
+    return [...matched].sort((a, b) =>
+      logSortDirection === "oldest"
+        ? a.created_at.localeCompare(b.created_at)
+        : b.created_at.localeCompare(a.created_at)
+    );
+  }, [logs, logFilter, logSearch, logSortDirection]);
 
   const sentCount = logs.filter((l) => l.status === "sent").length;
   const skippedCount = logs.filter((l) => l.status === "skipped_duplicate").length;
@@ -975,6 +983,12 @@ export default function EmailReportsPage() {
                   Skipped ({skippedCount})
                 </button>
               </div>
+
+              <DepositSortControls
+                sortOrder={logSortDirection}
+                onSortChange={(o) => setLogSortDirection(o === "oldest" ? "oldest" : "newest")}
+                allowAmountSort={false}
+              />
 
               {/* Clear Logs Button */}
               <Button

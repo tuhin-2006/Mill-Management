@@ -30,6 +30,15 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { DailyTableFilterBar, DepositSortControls } from "@/components/shared/table-filter-bar";
+import {
+  DailyActivityFilter,
+  DailySortOrder,
+  DateDirection,
+  DepositSortOrder,
+  filterAndSortDailyRows,
+  filterAndSortDeposits,
+} from "@/lib/table-filters";
 
 export interface MemberDetailData {
   member: Member | null;
@@ -100,6 +109,13 @@ function MemberDetailsDialog({
   const [startDate, setStartDate] = React.useState<string>("");
   const [endDate, setEndDate] = React.useState<string>("");
   const [activePreset, setActivePreset] = React.useState<"all" | "this_month" | "last_month" | "7_days" | "30_days" | "custom">("all");
+  const [mealSortOrder, setMealSortOrder] = React.useState<DailySortOrder>("newest");
+  const [mealActivityFilter, setMealActivityFilter] = React.useState<DailyActivityFilter>("all");
+  const [mealSearch, setMealSearch] = React.useState("");
+  const [depositSortOrder, setDepositSortOrder] = React.useState<DepositSortOrder>("newest");
+  const [depositSearch, setDepositSearch] = React.useState("");
+  const [timelineSort, setTimelineSort] = React.useState<DateDirection>("newest");
+  const [timelineTypeFilter, setTimelineTypeFilter] = React.useState<"all" | "deposit" | "meal">("all");
 
   // Preset Date Handlers
   const applyPreset = (preset: "all" | "this_month" | "last_month" | "7_days" | "30_days") => {
@@ -339,8 +355,18 @@ function MemberDetailsDialog({
       });
     }
 
-    // Sort descending for display (latest activity on top)
-    itemsWithBalance.sort((a, b) => {
+    // Apply user-selected sort direction & type filter (keeping newest-first as default)
+    const filteredTimeline = itemsWithBalance.filter((item) => {
+      if (timelineTypeFilter === "all") return true;
+      return item.type === timelineTypeFilter || item.type === "opening";
+    });
+
+    filteredTimeline.sort((a, b) => {
+      if (timelineSort === "oldest") {
+        if (a.type === "opening") return -1;
+        if (b.type === "opening") return 1;
+        return a.date.localeCompare(b.date);
+      }
       const cmp = b.date.localeCompare(a.date);
       if (cmp !== 0) return cmp;
       if (a.type === "opening") return 1;
@@ -348,8 +374,23 @@ function MemberDetailsDialog({
       return 0;
     });
 
-    return itemsWithBalance;
-  }, [filteredMeals, filteredDeposits, openingBalanceData, startDate]);
+    return filteredTimeline;
+  }, [filteredMeals, filteredDeposits, openingBalanceData, startDate, timelineSort, timelineTypeFilter]);
+
+  const visibleMeals = React.useMemo(() => {
+    return filterAndSortDailyRows(filteredMeals, {
+      sortOrder: mealSortOrder,
+      activityFilter: mealActivityFilter,
+      searchQuery: mealSearch,
+    });
+  }, [filteredMeals, mealSortOrder, mealActivityFilter, mealSearch]);
+
+  const visibleDeposits = React.useMemo(() => {
+    return filterAndSortDeposits(filteredDeposits, {
+      sortOrder: depositSortOrder,
+      searchQuery: depositSearch,
+    });
+  }, [filteredDeposits, depositSortOrder, depositSearch]);
 
   // CSV Statement Export
   const handleExportCSV = () => {
@@ -847,6 +888,19 @@ function MemberDetailsDialog({
               {/* Tab 1: Meal Records Table */}
               {activeTab === "meals" && (
                 <div className="space-y-3">
+                  {filteredMeals.length > 0 && (
+                    <DailyTableFilterBar
+                      sortOrder={mealSortOrder}
+                      onSortChange={setMealSortOrder}
+                      activityFilter={mealActivityFilter}
+                      onActivityChange={setMealActivityFilter}
+                      searchQuery={mealSearch}
+                      onSearchChange={setMealSearch}
+                      hasPaymentsFilter={false}
+                      totalCount={filteredMeals.length}
+                      filteredCount={visibleMeals.length}
+                    />
+                  )}
                   {filteredMeals.length === 0 ? (
                     <div className="p-8 text-center border border-dashed border-border rounded-xl text-muted-foreground">
                       <UtensilsCrossed className="h-8 w-8 mx-auto mb-2 opacity-40" />
@@ -854,6 +908,10 @@ function MemberDetailsDialog({
                       {isFiltered && (
                         <p className="text-xs mt-1">Try expanding or clearing the date filter.</p>
                       )}
+                    </div>
+                  ) : visibleMeals.length === 0 ? (
+                    <div className="p-6 text-center border border-dashed border-border rounded-xl text-xs text-muted-foreground">
+                      No meal entries match your filter selection.
                     </div>
                   ) : (
                     <div className="overflow-x-auto border border-border rounded-xl shadow-xs">
@@ -870,7 +928,7 @@ function MemberDetailsDialog({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-border">
-                          {filteredMeals.map((dm) => (
+                          {visibleMeals.map((dm) => (
                             <tr key={dm.meal_date} className="hover:bg-muted/30 transition-colors">
                               <td className="py-3 px-4 font-semibold text-foreground">
                                 {formatDate(dm.meal_date)}
@@ -977,7 +1035,7 @@ function MemberDetailsDialog({
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-border/30">
-                            {filteredDeposits.map((dep) => (
+                            {visibleDeposits.map((dep) => (
                               <tr key={dep.id} className="hover:bg-muted/20">
                                 <td className="py-2.5 px-3 font-medium text-foreground">
                                   <div className="flex items-center gap-1.5">
@@ -1004,6 +1062,17 @@ function MemberDetailsDialog({
               {/* Tab 2: Deposit History Table */}
               {activeTab === "deposits" && (
                 <div className="space-y-3">
+                  {filteredDeposits.length > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-muted/40 border border-border/80">
+                      <DepositSortControls sortOrder={depositSortOrder} onSortChange={setDepositSortOrder} />
+                      <Input
+                        placeholder="Search note or date..."
+                        value={depositSearch}
+                        onChange={(e) => setDepositSearch(e.target.value)}
+                        className="h-8 text-xs w-full sm:w-52 bg-card"
+                      />
+                    </div>
+                  )}
                   {filteredDeposits.length === 0 ? (
                     <div className="p-8 text-center border border-dashed border-border rounded-xl text-muted-foreground">
                       <Wallet className="h-8 w-8 mx-auto mb-2 opacity-40" />
@@ -1011,6 +1080,10 @@ function MemberDetailsDialog({
                       {isFiltered && (
                         <p className="text-xs mt-1">Try expanding or clearing the date filter.</p>
                       )}
+                    </div>
+                  ) : visibleDeposits.length === 0 ? (
+                    <div className="p-6 text-center border border-dashed border-border rounded-xl text-xs text-muted-foreground">
+                      No deposits match your search.
                     </div>
                   ) : (
                     <div className="overflow-x-auto border border-border rounded-xl shadow-xs">
@@ -1023,7 +1096,7 @@ function MemberDetailsDialog({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-border">
-                          {filteredDeposits.map((dep) => (
+                          {visibleDeposits.map((dep) => (
                             <tr key={dep.id} className="hover:bg-muted/30 transition-colors">
                               <td className="py-3 px-4 font-semibold text-foreground">
                                 {formatDate(dep.deposit_date)}
@@ -1063,6 +1136,35 @@ function MemberDetailsDialog({
               {/* Tab 3: Full Timeline Table */}
               {activeTab === "timeline" && (
                 <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-muted/40 border border-border/80">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(
+                        [
+                          { key: "all", label: "All Activity" },
+                          { key: "deposit", label: "Deposits Only" },
+                          { key: "meal", label: "Meals Only" },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() => setTimelineTypeFilter(opt.key)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all cursor-pointer ${
+                            timelineTypeFilter === opt.key
+                              ? "bg-primary text-primary-foreground shadow-2xs font-semibold"
+                              : "bg-card text-muted-foreground hover:text-foreground border border-border/70"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                    <DepositSortControls
+                      sortOrder={timelineSort}
+                      onSortChange={(order) => setTimelineSort(order === "oldest" ? "oldest" : "newest")}
+                      allowAmountSort={false}
+                    />
+                  </div>
                   {combinedTimeline.length === 0 ? (
                     <div className="p-8 text-center border border-dashed border-border rounded-xl text-muted-foreground">
                       <Calendar className="h-8 w-8 mx-auto mb-2 opacity-40" />

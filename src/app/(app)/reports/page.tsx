@@ -17,6 +17,15 @@ import {
   getCachedItem,
 } from "@/lib/services";
 import { useRealtime } from "@/lib/realtime/realtime-provider";
+import { DailyTableFilterBar, MemberTableFilterBar } from "@/components/shared/table-filter-bar";
+import {
+  DailyActivityFilter,
+  DailySortOrder,
+  MemberBalanceFilter,
+  MemberSortOrder,
+  filterAndSortDailyRows,
+  filterAndSortMembers,
+} from "@/lib/table-filters";
 import { formatBDT, formatDate, getTodayInDhaka, getPresetDateRange, DatePreset } from "@/lib/date";
 import { downloadCSV } from "@/lib/csv";
 import { DailyLedgerRow, GroupAggregateReport, GroupSummary, MemberSummary, UserRole } from "@/types";
@@ -36,6 +45,12 @@ export default function ReportsPage() {
   const firstDayOfMonth = today.slice(0, 8) + "01";
   const [startDate, setStartDate] = React.useState(firstDayOfMonth);
   const [endDate, setEndDate] = React.useState(today);
+  const [dailySortOrder, setDailySortOrder] = React.useState<DailySortOrder>("newest");
+  const [dailyActivityFilter, setDailyActivityFilter] = React.useState<DailyActivityFilter>("all");
+  const [dailySearch, setDailySearch] = React.useState("");
+  const [memberStatusFilter, setMemberStatusFilter] = React.useState<MemberBalanceFilter>("all");
+  const [memberSortOrder, setMemberSortOrder] = React.useState<MemberSortOrder>("name_asc");
+  const [memberSearch, setMemberSearch] = React.useState("");
 
   const [userRole, setUserRole] = React.useState<UserRole>(resolvedInitialRole);
   const [ledgerRows, setLedgerRows] = React.useState<DailyLedgerRow[]>(() => {
@@ -152,6 +167,26 @@ export default function ReportsPage() {
     fetchReportData();
   }, [contextRole, startDate, endDate]);
 
+  // Filtered & sorted rows (keeping current newest/A-Z defaults selected)
+  const filteredLedgerRows = React.useMemo(() => {
+    return filterAndSortDailyRows(ledgerRows, {
+      sortOrder: dailySortOrder,
+      activityFilter: dailyActivityFilter,
+      searchQuery: dailySearch,
+    });
+  }, [ledgerRows, dailySortOrder, dailyActivityFilter, dailySearch]);
+
+  const filteredMemberSummaries = React.useMemo(() => {
+    return filterAndSortMembers(memberSummaries, {
+      sortOrder: memberSortOrder,
+      statusFilter: memberStatusFilter,
+      searchQuery: memberSearch,
+      getBalance: (m) => m.balance,
+      getCost: (m) => m.total_meal_cost,
+      getMeals: (m) => m.total_meals,
+    });
+  }, [memberSummaries, memberSortOrder, memberStatusFilter, memberSearch]);
+
   // Calculations for filtered range
   const totalMeals = ledgerRows.reduce((acc, r) => acc + r.total_meals, 0);
   const totalLunch = ledgerRows.reduce((acc, r) => acc + r.lunch_count, 0);
@@ -164,7 +199,7 @@ export default function ReportsPage() {
 
   // Export Complete Report CSV
   const handleExportFullCSV = () => {
-    if (ledgerRows.length === 0) {
+    if (filteredLedgerRows.length === 0) {
       toast.info("No records to export for this period.");
       return;
     }
@@ -179,7 +214,7 @@ export default function ReportsPage() {
       "Cost (BDT)",
     ];
 
-    const mealRows = ledgerRows.map((r) => [
+    const mealRows = filteredLedgerRows.map((r) => [
       r.meal_date,
       r.day_name,
       r.is_friday ? "Yes" : "No",
@@ -195,7 +230,7 @@ export default function ReportsPage() {
 
   // Export Member Balances CSV
   const handleExportMemberBalancesCSV = () => {
-    if (memberSummaries.length === 0) {
+    if (filteredMemberSummaries.length === 0) {
       toast.info("No member data to export.");
       return;
     }
@@ -212,7 +247,7 @@ export default function ReportsPage() {
       "Current Balance (BDT)",
     ];
 
-    const rows = memberSummaries.map((m) => [
+    const rows = filteredMemberSummaries.map((m) => [
       m.name,
       m.status,
       m.total_meals,
@@ -409,7 +444,19 @@ export default function ReportsPage() {
           <CardHeader className="pb-3">
             <CardTitle className="text-base font-semibold">Member Financial Standing (All-Time Audit)</CardTitle>
           </CardHeader>
-          <CardContent>
+          <CardContent className="space-y-3">
+            {memberSummaries.length > 0 && (
+              <MemberTableFilterBar
+                statusFilter={memberStatusFilter}
+                onStatusChange={setMemberStatusFilter}
+                sortOrder={memberSortOrder}
+                onSortChange={setMemberSortOrder}
+                searchQuery={memberSearch}
+                onSearchChange={setMemberSearch}
+                totalCount={memberSummaries.length}
+                filteredCount={filteredMemberSummaries.length}
+              />
+            )}
             {/* Desktop Table View */}
             <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-sm text-left">
@@ -423,7 +470,7 @@ export default function ReportsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {memberSummaries.map((m) => (
+                  {filteredMemberSummaries.map((m) => (
                     <tr key={m.id} className="hover:bg-muted/30 transition-colors">
                       <td className="py-3 px-4 font-semibold text-foreground">{m.name}</td>
                       <td className="py-3 px-4 text-center font-medium">{m.total_meals}</td>
@@ -450,7 +497,7 @@ export default function ReportsPage() {
 
             {/* Mobile Phone Cards View */}
             <div className="md:hidden space-y-2.5">
-              {memberSummaries.map((m) => {
+              {filteredMemberSummaries.map((m) => {
                 const isPositive = m.balance >= 0;
                 return (
                   <div
@@ -497,7 +544,20 @@ export default function ReportsPage() {
         <CardHeader className="pb-3">
           <CardTitle className="text-base font-semibold">Daily Meal Ledger Audit (Period Log)</CardTitle>
         </CardHeader>
-        <CardContent>
+        <CardContent className="space-y-3">
+          {ledgerRows.length > 0 && (
+            <DailyTableFilterBar
+              sortOrder={dailySortOrder}
+              onSortChange={setDailySortOrder}
+              activityFilter={dailyActivityFilter}
+              onActivityChange={setDailyActivityFilter}
+              searchQuery={dailySearch}
+              onSearchChange={setDailySearch}
+              hasPaymentsFilter={false}
+              totalCount={ledgerRows.length}
+              filteredCount={filteredLedgerRows.length}
+            />
+          )}
           {/* Desktop Table View */}
           <div className="hidden sm:block overflow-x-auto">
             <table className="w-full text-xs text-left">
@@ -512,7 +572,7 @@ export default function ReportsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/60">
-                {ledgerRows.map((r) => (
+                {filteredLedgerRows.map((r) => (
                   <tr key={r.meal_date} className="hover:bg-muted/30 transition-colors">
                     <td className="py-2.5 px-3 font-medium text-foreground">{r.meal_date}</td>
                     <td className="py-2.5 px-3 text-muted-foreground">{r.day_name}</td>
@@ -528,7 +588,7 @@ export default function ReportsPage() {
 
           {/* Mobile Phone Cards View */}
           <div className="sm:hidden space-y-2">
-            {ledgerRows.map((r) => (
+            {filteredLedgerRows.map((r) => (
               <div
                 key={r.meal_date}
                 className="p-3 rounded-xl border border-border bg-card/60 shadow-2xs space-y-1.5"

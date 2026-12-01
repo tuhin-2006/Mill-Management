@@ -23,7 +23,9 @@ import {
 } from "@/lib/services";
 import { useRealtimeSync } from "@/hooks/use-realtime-sync";
 import { useRealtime } from "@/lib/realtime/realtime-provider";
-import { formatBDT, formatDate, getTodayInDhaka } from "@/lib/date";
+import { formatBDT, formatDate, getTodayInDhaka, getPresetDateRange, DatePreset } from "@/lib/date";
+import { DepositSortControls } from "@/components/shared/table-filter-bar";
+import { DepositSortOrder, filterAndSortDeposits } from "@/lib/table-filters";
 import { Member, Deposit } from "@/types";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
@@ -64,8 +66,11 @@ export default function DepositsPage() {
   const [editNote, setEditNote] = React.useState("");
   const [editMemberId, setEditMemberId] = React.useState("");
 
-  // Search filter
+  // Search, Member, Period & Sort filters
   const [searchTerm, setSearchTerm] = React.useState("");
+  const [filterMemberId, setFilterMemberId] = React.useState<string>("all");
+  const [filterPreset, setFilterPreset] = React.useState<DatePreset>("all");
+  const [sortOrder, setSortOrder] = React.useState<DepositSortOrder>("newest");
 
   const loadData = React.useCallback(async () => {
     try {
@@ -218,14 +223,17 @@ export default function DepositsPage() {
     }
   };
 
-  // Filtered deposits
-  const filteredDeposits = deposits.filter((d) => {
-    const term = searchTerm.toLowerCase();
-    const name = d.member?.name?.toLowerCase() || "";
-    const noteText = d.note?.toLowerCase() || "";
-    const dateText = d.deposit_date.toLowerCase();
-    return name.includes(term) || noteText.includes(term) || dateText.includes(term);
-  });
+  // Filtered & sorted deposits
+  const filteredDeposits = React.useMemo(() => {
+    const range = filterPreset === "all" ? null : getPresetDateRange(filterPreset);
+    return filterAndSortDeposits(deposits, {
+      sortOrder,
+      searchQuery: searchTerm,
+      memberId: filterMemberId,
+      startDate: range?.startDate,
+      endDate: range?.endDate,
+    });
+  }, [deposits, sortOrder, searchTerm, filterMemberId, filterPreset]);
 
   return (
     <div className="space-y-6">
@@ -376,22 +384,54 @@ export default function DepositsPage() {
 
       {/* Deposit History Table */}
       <Card>
-        <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3">
-          <div>
-            <CardTitle className="text-base font-semibold">Deposit Transaction History</CardTitle>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              All member deposit records ({deposits.length} total)
-            </p>
+        <CardHeader className="flex flex-col gap-3 pb-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <CardTitle className="text-base font-semibold">Deposit Transaction History</CardTitle>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Showing {filteredDeposits.length} of {deposits.length} deposit records
+              </p>
+            </div>
+            <DepositSortControls sortOrder={sortOrder} onSortChange={setSortOrder} />
           </div>
 
-          <div className="relative w-full sm:w-64">
-            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-            <Input
-              placeholder="Search by member or note..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="pl-8 text-xs h-9 w-full"
-            />
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={filterMemberId}
+              onChange={(e) => setFilterMemberId(e.target.value)}
+              aria-label="Filter deposits by member"
+              className="h-9 rounded-lg border border-input bg-card px-2.5 text-xs font-medium text-foreground shadow-2xs"
+            >
+              <option value="all">All Members</option>
+              {members.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={filterPreset}
+              onChange={(e) => setFilterPreset(e.target.value as DatePreset)}
+              aria-label="Filter deposits by date period"
+              className="h-9 rounded-lg border border-input bg-card px-2.5 text-xs font-medium text-foreground shadow-2xs"
+            >
+              <option value="all">All Time</option>
+              <option value="this_month">This Month</option>
+              <option value="last_month">Last Month</option>
+              <option value="last_30_days">Last 30 Days</option>
+              <option value="last_7_days">Last 7 Days</option>
+            </select>
+
+            <div className="relative flex-1 min-w-[180px] sm:max-w-xs">
+              <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+              <Input
+                placeholder="Search by member, note or date..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="pl-8 text-xs h-9 w-full"
+              />
+            </div>
           </div>
         </CardHeader>
         <CardContent>
