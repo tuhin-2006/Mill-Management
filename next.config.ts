@@ -5,6 +5,10 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   experimental: {
     optimizePackageImports: ["lucide-react", "date-fns"],
+    staleTimes: {
+      dynamic: 300,
+      static: 300,
+    },
   },
   turbopack: {
     rules: {

@@ -24,7 +24,14 @@ import {
   Save,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import { getMembers, getSettings, updateSettings, getEmailLogs, invalidateCache } from "@/lib/services";
+import {
+  getMembers,
+  getSettings,
+  updateSettings,
+  getEmailLogs,
+  invalidateCache,
+  getCachedItem,
+} from "@/lib/services";
 import { useRealtimeSync } from "@/hooks/use-realtime-sync";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardHeader, CardTitle, CardContent, CardDescription } from "@/components/ui/card";
@@ -44,17 +51,28 @@ import { Member, Settings, EmailLog } from "@/types";
 import { toast } from "sonner";
 
 export default function EmailReportsPage() {
-  const [members, setMembers] = React.useState<Member[]>([]);
-  const [settings, setSettings] = React.useState<Settings | null>(null);
-  const [logs, setLogs] = React.useState<EmailLog[]>([]);
-  const [isLoading, setIsLoading] = React.useState(true);
+  const cachedSettings = React.useMemo(() => getCachedItem<Settings>("settings"), []);
+  const [members, setMembers] = React.useState<Member[]>(() => {
+    return getCachedItem<Member[]>("members") || [];
+  });
+  const [settings, setSettings] = React.useState<Settings | null>(() => cachedSettings);
+  const [logs, setLogs] = React.useState<EmailLog[]>(() => {
+    return (getCachedItem<EmailLog[]>("email_logs_100") as EmailLog[] | null) || [];
+  });
+  const [isLoading, setIsLoading] = React.useState(() => {
+    return !(
+      getCachedItem<Member[]>("members") &&
+      cachedSettings &&
+      getCachedItem<EmailLog[]>("email_logs_100")
+    );
+  });
   const [isRefreshing, setIsRefreshing] = React.useState(false);
 
   // Toggle & inline schedule editor states
   const [isToggling, setIsToggling] = React.useState(false);
   const [isEditingSchedule, setIsEditingSchedule] = React.useState(false);
-  const [scheduleDayInput, setScheduleDayInput] = React.useState("Friday");
-  const [scheduleTimeInput, setScheduleTimeInput] = React.useState("20:00");
+  const [scheduleDayInput, setScheduleDayInput] = React.useState(() => cachedSettings?.weekly_report_day || "Friday");
+  const [scheduleTimeInput, setScheduleTimeInput] = React.useState(() => cachedSettings?.weekly_report_time || "20:00");
   const [isSavingSchedule, setIsSavingSchedule] = React.useState(false);
 
   // Manual trigger states
@@ -146,6 +164,7 @@ export default function EmailReportsPage() {
       toast.success(
         data.message || `Statement email delivered to ${targetM?.name} (${destEmail})! If not in Inbox, check Spam / Promotions.`
       );
+      invalidateCache("email_logs");
       loadData();
     } catch (err: unknown) {
       toast.error("Failed to send statement email: " + (err instanceof Error ? err.message : ""));
@@ -185,6 +204,7 @@ export default function EmailReportsPage() {
 
       setLogs((prev) => prev.filter((l) => l.id !== logId));
       invalidateCache("trash");
+      invalidateCache("email_logs");
       toast.success(data.message || "Log entry moved to Trash (10-day backup).");
     } catch (err: unknown) {
       toast.error("Failed to delete log: " + (err instanceof Error ? err.message : ""));
@@ -213,6 +233,7 @@ export default function EmailReportsPage() {
       toast.success(data.message || "Audit logs moved to Trash (10-day backup)!");
       setShowClearModal(false);
       invalidateCache("trash");
+      invalidateCache("email_logs");
       loadData();
     } catch (err: unknown) {
       toast.error("Failed to clear logs: " + (err instanceof Error ? err.message : ""));
@@ -253,6 +274,8 @@ export default function EmailReportsPage() {
 
   const handleRefresh = () => {
     setIsRefreshing(true);
+    invalidateCache("email_logs");
+    invalidateCache("settings");
     loadData();
   };
 
@@ -336,6 +359,7 @@ export default function EmailReportsPage() {
       toast.success(
         data.message || `Test preview sent to ${target}! Please check Inbox (and Spam / Promotions folder).`
       );
+      invalidateCache("email_logs");
       loadData();
     } catch (err: unknown) {
       toast.error("Test email failed: " + (err instanceof Error ? err.message : ""));
@@ -365,6 +389,7 @@ export default function EmailReportsPage() {
       }
 
       toast.success(data.message || `Reports dispatched successfully!`);
+      invalidateCache("email_logs");
       loadData();
     } catch (err: unknown) {
       toast.error("Dispatch failed: " + (err instanceof Error ? err.message : ""));

@@ -6,6 +6,7 @@ import { Receipt, CheckCircle2, Calendar, Filter, RotateCcw, Download } from "lu
 import { createClient } from "@/lib/supabase/client";
 import { getCurrentUserProfile, getMemberPersonalStatement, getCachedItem } from "@/lib/services";
 import { useRealtimeSync } from "@/hooks/use-realtime-sync";
+import { useRealtime } from "@/lib/realtime/realtime-provider";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardHeader, CardTitle, CardContent, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -17,15 +18,28 @@ import { toast } from "sonner";
 
 export default function MyStatementPage() {
   const router = useRouter();
-  const [statement, setStatement] = React.useState<MemberPersonalStatement | null>(null);
-  const [isLoading, setIsLoading] = React.useState(true);
-  const [memberId, setMemberId] = React.useState<string | null>(null);
+  const { memberId: contextMemberId, userRole: contextRole } = useRealtime();
+  const [fallbackMemberId, setFallbackMemberId] = React.useState<string | null>(null);
+  const memberId = contextMemberId || fallbackMemberId;
 
   const [activePreset, setActivePreset] = React.useState<DatePreset | "custom">("all");
   const [startDate, setStartDate] = React.useState("");
   const [endDate, setEndDate] = React.useState("");
 
+  const [statement, setStatement] = React.useState<MemberPersonalStatement | null>(() => {
+    if (!memberId) return null;
+    return getCachedItem<MemberPersonalStatement>(`member_statement_${memberId}_all_all`);
+  });
+  const [isLoading, setIsLoading] = React.useState(!statement);
+
   React.useEffect(() => {
+    if (contextRole && contextRole !== "member") {
+      router.replace("/");
+      return;
+    }
+    if (contextMemberId) {
+      return;
+    }
     async function initUser() {
       const supabase = createClient();
       const profile = await getCurrentUserProfile(supabase);
@@ -33,19 +47,20 @@ export default function MyStatementPage() {
         router.replace("/");
         return;
       }
-      setMemberId(profile.member_id);
+      setFallbackMemberId(profile.member_id);
     }
     void initUser();
-  }, [router]);
+  }, [contextMemberId, contextRole, router]);
 
   const loadData = React.useCallback(async (showLoading = true) => {
     if (!memberId) return;
     try {
       if (showLoading) {
-        const cacheKey = `member_statement:${memberId}:${startDate || "all"}:${endDate || "all"}`;
+        const cacheKey = `member_statement_${memberId}_${startDate || "all"}_${endDate || "all"}`;
         const cached = getCachedItem<MemberPersonalStatement>(cacheKey);
         if (cached) {
           setStatement(cached);
+          setIsLoading(false);
         } else {
           setIsLoading(true);
         }

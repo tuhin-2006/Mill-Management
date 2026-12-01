@@ -39,6 +39,8 @@ import {
   getCachedItem,
   getMemberInitialBalance,
   setMemberInitialBalance,
+  getAdminUserCredentials,
+  invalidateCache,
 } from "@/lib/services";
 import { useRealtimeSync } from "@/hooks/use-realtime-sync";
 import { formatBDT, formatDate, getTodayInDhaka } from "@/lib/date";
@@ -101,7 +103,9 @@ export default function MembersPage() {
     }
     return {};
   });
-  const [credentialsMap, setCredentialsMap] = React.useState<Record<string, MemberCredentials>>({});
+  const [credentialsMap, setCredentialsMap] = React.useState<Record<string, MemberCredentials>>(() => {
+    return getCachedItem<Record<string, MemberCredentials>>("user_credentials") || {};
+  });
   const [isLoading, setIsLoading] = React.useState(!members.length);
   const [isRefreshing, setIsRefreshing] = React.useState(false);
   const [isTableMissing, setIsTableMissing] = React.useState(false);
@@ -208,13 +212,8 @@ export default function MembersPage() {
 
     // Background fetch credentials without blocking member table rendering
     try {
-      const credsRes = await fetch("/api/admin/user-credentials");
-      if (credsRes && credsRes.ok) {
-        const credsJson = await credsRes.json();
-        if (credsJson.credentials) {
-          setCredentialsMap(credsJson.credentials);
-        }
-      }
+      const creds = await getAdminUserCredentials();
+      setCredentialsMap(creds);
     } catch (e) {
       console.warn("Could not load user credentials:", e);
     }
@@ -304,6 +303,7 @@ export default function MembersPage() {
         },
       }));
 
+      invalidateCache("user_credentials");
       loadData();
     } catch (err: unknown) {
       toast.error("Credential update failed: " + (err instanceof Error ? err.message : ""));

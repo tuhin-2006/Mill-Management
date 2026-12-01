@@ -64,24 +64,38 @@ export function RealtimeProvider({
       if (entity === "meals") {
         clearCacheSilently("meal");
         clearCacheSilently("period_ledger");
+        clearCacheSilently("daily_ledger");
         clearCacheSilently("dashboard");
+        clearCacheSilently("group_summary");
         clearCacheSilently("group_aggregate");
+        clearCacheSilently("member_statement");
+        clearCacheSilently("member_raw");
       } else if (entity === "deposits") {
         clearCacheSilently("deposit");
         clearCacheSilently("period_ledger");
         clearCacheSilently("dashboard");
+        clearCacheSilently("group_summary");
         clearCacheSilently("group_aggregate");
+        clearCacheSilently("member_statement");
+        clearCacheSilently("member_raw");
       } else if (entity === "members") {
         clearCacheSilently("members");
         clearCacheSilently("member");
+        clearCacheSilently("adjustment");
+        clearCacheSilently("deposit");
+        clearCacheSilently("period_ledger");
+        clearCacheSilently("daily_ledger");
         clearCacheSilently("dashboard");
         clearCacheSilently("group_summary");
+        clearCacheSilently("group_aggregate");
+        clearCacheSilently("user_credentials");
       } else if (entity === "settings") {
         clearCacheSilently("settings");
       } else if (entity === "aggregate") {
         clearCacheSilently("group_aggregate");
       } else if (entity === "trash") {
         clearCacheSilently("trash");
+        clearCacheSilently("email_logs");
       } else if (entity === "all") {
         clearCacheSilently();
       }

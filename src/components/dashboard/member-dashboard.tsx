@@ -22,17 +22,26 @@ import { Label } from "@/components/ui/label";
 import { formatBDT, formatDate, formatFullDate, getPresetDateRange, DatePreset } from "@/lib/date";
 import { downloadCSV } from "@/lib/csv";
 import { createClient } from "@/lib/supabase/client";
-import { getMemberPersonalStatement } from "@/lib/services";
+import {
+  getMemberPersonalStatement,
+  getCachedItem,
+  setToCache,
+  syncSsrDashboardCache,
+} from "@/lib/services";
 import { useRealtimeSync } from "@/hooks/use-realtime-sync";
 import { MemberPersonalStatement } from "@/types";
 import { toast } from "sonner";
 
 interface MemberDashboardProps {
   initialData: MemberPersonalStatement;
+  ssrNonce?: string;
 }
 
-export function MemberDashboard({ initialData }: MemberDashboardProps) {
-  const [data, setData] = React.useState<MemberPersonalStatement>(initialData);
+export function MemberDashboard({ initialData, ssrNonce }: MemberDashboardProps) {
+  const defaultCacheKey = `member_statement_${initialData.member.id}_all_all`;
+  const [data, setData] = React.useState<MemberPersonalStatement>(() => {
+    return getCachedItem<MemberPersonalStatement>(defaultCacheKey) || initialData;
+  });
   const [activeTab, setActiveTab] = React.useState<"all" | "meals" | "deposits">("all");
   const [activePreset, setActivePreset] = React.useState<DatePreset | "custom">("all");
   const [startDate, setStartDate] = React.useState("");
@@ -57,6 +66,26 @@ export function MemberDashboard({ initialData }: MemberDashboardProps) {
       setIsLoadingRange(false);
     }
   }, [member.id]);
+
+  // Seed cache on initial SSR load or refresh silently if returning via Router Cache after mutation
+  React.useEffect(() => {
+    syncSsrDashboardCache(
+      ssrNonce,
+      defaultCacheKey,
+      () => {
+        setToCache(defaultCacheKey, initialData);
+      },
+      () => {
+        void (async () => {
+          const supabase = createClient();
+          const res = await getMemberPersonalStatement(supabase, initialData.member.id);
+          if (res && !startDate && !endDate) {
+            setData(res);
+          }
+        })();
+      }
+    );
+  }, [ssrNonce, defaultCacheKey, initialData, startDate, endDate]);
 
   // Real-time synchronization: automatically updates when admin saves meals or deposits
   useRealtimeSync(["meals", "deposits", "all"], () => {

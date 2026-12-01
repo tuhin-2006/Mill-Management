@@ -16,7 +16,8 @@ import {
   Send,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import { getSettings, updateSettings } from "@/lib/services";
+import { getSettings, updateSettings, getCachedItem, setToCache } from "@/lib/services";
+import { Settings } from "@/types";
 import { formatTime12Hour } from "@/lib/date";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
@@ -26,33 +27,53 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 
 export default function SettingsPage() {
-  const [appName, setAppName] = React.useState("Mill Manager");
-  const [mealPrice, setMealPrice] = React.useState("60");
-  const [fridayMealPrice, setFridayMealPrice] = React.useState("120");
-  const [currency, setCurrency] = React.useState("BDT");
-  const [timezone, setTimezone] = React.useState("Asia/Dhaka");
-  const [autoEmailEnabled, setAutoEmailEnabled] = React.useState(false);
-  const [weeklyReportDay, setWeeklyReportDay] = React.useState("Friday");
-  const [weeklyReportTime, setWeeklyReportTime] = React.useState("20:00");
+  const cachedSettings = React.useMemo(() => getCachedItem<Settings>("settings"), []);
+  const cachedAdmin = React.useMemo(
+    () => getCachedItem<{ id: string; email: string }>("admin_auth_info"),
+    []
+  );
+
+  const [appName, setAppName] = React.useState(() => cachedSettings?.app_name || "Mill Manager");
+  const [mealPrice, setMealPrice] = React.useState(() =>
+    cachedSettings ? String(cachedSettings.meal_price) : "60"
+  );
+  const [fridayMealPrice, setFridayMealPrice] = React.useState(() =>
+    cachedSettings ? String(cachedSettings.friday_meal_price ?? 120) : "120"
+  );
+  const [currency, setCurrency] = React.useState(() => cachedSettings?.currency || "BDT");
+  const [timezone, setTimezone] = React.useState(() => cachedSettings?.timezone || "Asia/Dhaka");
+  const [autoEmailEnabled, setAutoEmailEnabled] = React.useState(() =>
+    Boolean(cachedSettings?.auto_email_enabled)
+  );
+  const [weeklyReportDay, setWeeklyReportDay] = React.useState(
+    () => cachedSettings?.weekly_report_day || "Friday"
+  );
+  const [weeklyReportTime, setWeeklyReportTime] = React.useState(
+    () => cachedSettings?.weekly_report_time || "20:00"
+  );
   const [isSavingSettings, setIsSavingSettings] = React.useState(false);
 
   // 1. Separate: Viewer Report Destination Email (যে মেইলে রিপোর্ট পাঠানো হবে)
-  const [viewerReportEmail, setViewerReportEmail] = React.useState("");
+  const [viewerReportEmail, setViewerReportEmail] = React.useState(
+    () => cachedSettings?.group_ledger_viewer_email || ""
+  );
   const [isSavingViewerReportEmail, setIsSavingViewerReportEmail] = React.useState(false);
 
   // 2. Separate: Viewer Login Account Credentials (ওয়েবসাইটে লগইন করার ইউজারনেম ও পাসওয়ার্ড)
-  const [viewerLoginUsername, setViewerLoginUsername] = React.useState("viewer@mill.local");
+  const [viewerLoginUsername, setViewerLoginUsername] = React.useState(
+    () => getCachedItem<string>("viewer_profile_email") || "viewer@mill.local"
+  );
   const [viewerLoginPassword, setViewerLoginPassword] = React.useState("");
   const [showViewerPassword, setShowViewerPassword] = React.useState(false);
   const [isUpdatingViewerLogin, setIsUpdatingViewerLogin] = React.useState(false);
 
   // 3. Separate: Administrator Account Credentials
-  const [adminEmail, setAdminEmail] = React.useState("");
+  const [adminEmail, setAdminEmail] = React.useState(() => cachedAdmin?.email || "");
   const [adminNewPassword, setAdminNewPassword] = React.useState("");
   const [adminConfirmPassword, setAdminConfirmPassword] = React.useState("");
   const [showAdminPassword, setShowAdminPassword] = React.useState(false);
   const [isUpdatingAdmin, setIsUpdatingAdmin] = React.useState(false);
-  const [adminUserId, setAdminUserId] = React.useState<string | null>(null);
+  const [adminUserId, setAdminUserId] = React.useState<string | null>(() => cachedAdmin?.id || null);
 
   // Load existing settings and accounts
   React.useEffect(() => {
@@ -77,11 +98,17 @@ export default function SettingsPage() {
 
         if (viewerProfileRes.data?.email) {
           setViewerLoginUsername(viewerProfileRes.data.email);
+          setToCache("viewer_profile_email", viewerProfileRes.data.email);
         }
 
         if (authRes.data.user) {
-          setAdminUserId(authRes.data.user.id);
-          setAdminEmail(authRes.data.user.email || "");
+          const authInfo = {
+            id: authRes.data.user.id,
+            email: authRes.data.user.email || "",
+          };
+          setAdminUserId(authInfo.id);
+          setAdminEmail(authInfo.email);
+          setToCache("admin_auth_info", authInfo);
         }
       } catch (err: unknown) {
         toast.error("Failed to load settings: " + (err instanceof Error ? err.message : ""));

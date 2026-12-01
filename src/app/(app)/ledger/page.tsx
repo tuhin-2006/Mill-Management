@@ -91,16 +91,20 @@ function LedgerPageContent() {
   const [paymentSearch, setPaymentSearch] = React.useState("");
   const [paymentViewMode, setPaymentViewMode] = React.useState<"grouped" | "individual">("grouped");
 
-  const [report, setReport] = React.useState<PeriodLedgerReport | null>(null);
-  const [isLoading, setIsLoading] = React.useState(true);
+  const [report, setReport] = React.useState<PeriodLedgerReport | null>(() => {
+    const initialKey = `period_ledger_${defaultRange.startDate || "all"}_${defaultRange.endDate || "all"}_${initialMember || "all"}`;
+    return getCachedItem<PeriodLedgerReport>(initialKey);
+  });
+  const [isLoading, setIsLoading] = React.useState(!report);
 
   const fetchLedger = React.useCallback(async (showLoading = true) => {
     try {
       if (showLoading) {
-        const cacheKey = `period_ledger:${startDate}:${endDate}:${selectedMemberId || "all"}`;
+        const cacheKey = `period_ledger_${startDate || "all"}_${endDate || "all"}_${selectedMemberId || "all"}`;
         const cached = getCachedItem<PeriodLedgerReport>(cacheKey);
         if (cached) {
           setReport(cached);
+          setIsLoading(false);
         } else {
           setIsLoading(true);
         }

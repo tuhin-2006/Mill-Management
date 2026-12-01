@@ -22,17 +22,26 @@ import { Label } from "@/components/ui/label";
 import { formatBDT, formatDate, getPresetDateRange, DatePreset } from "@/lib/date";
 import { downloadCSV } from "@/lib/csv";
 import { createClient } from "@/lib/supabase/client";
-import { getGroupAggregateLedger } from "@/lib/services";
+import {
+  getGroupAggregateLedger,
+  getCachedItem,
+  setToCache,
+  syncSsrDashboardCache,
+} from "@/lib/services";
 import { useRealtimeSync } from "@/hooks/use-realtime-sync";
 import { GroupAggregateReport } from "@/types";
 import { toast } from "sonner";
 
 interface ViewerDashboardProps {
   initialReport: GroupAggregateReport;
+  ssrNonce?: string;
 }
 
-export function GroupLedgerViewerDashboard({ initialReport }: ViewerDashboardProps) {
-  const [report, setReport] = React.useState<GroupAggregateReport>(initialReport);
+export function GroupLedgerViewerDashboard({ initialReport, ssrNonce }: ViewerDashboardProps) {
+  const defaultCacheKey = "group_aggregate_all_all";
+  const [report, setReport] = React.useState<GroupAggregateReport>(() => {
+    return getCachedItem<GroupAggregateReport>(defaultCacheKey) || initialReport;
+  });
   const [activePreset, setActivePreset] = React.useState<DatePreset | "custom">("all");
   const [startDate, setStartDate] = React.useState("");
   const [endDate, setEndDate] = React.useState("");
@@ -52,6 +61,25 @@ export function GroupLedgerViewerDashboard({ initialReport }: ViewerDashboardPro
       setIsLoadingRange(false);
     }
   }, []);
+
+  React.useEffect(() => {
+    syncSsrDashboardCache(
+      ssrNonce,
+      defaultCacheKey,
+      () => {
+        setToCache(defaultCacheKey, initialReport);
+      },
+      () => {
+        void (async () => {
+          const supabase = createClient();
+          const res = await getGroupAggregateLedger(supabase);
+          if (res && !startDate && !endDate) {
+            setReport(res);
+          }
+        })();
+      }
+    );
+  }, [ssrNonce, initialReport, startDate, endDate]);
 
   // Real-time synchronization: automatically updates when group aggregate sync fires
   useRealtimeSync(["aggregate", "all"], () => {

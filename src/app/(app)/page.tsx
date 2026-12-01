@@ -3,7 +3,6 @@ import {
   getDashboardData,
   getCurrentUserProfile,
   getMemberPersonalStatement,
-  getGroupAggregateLedger,
 } from "@/lib/services";
 import { Deposit, MealEntry, GroupSummary } from "@/types";
 import { MemberDashboard } from "@/components/dashboard/member-dashboard";
@@ -12,6 +11,7 @@ import { AdminDashboard } from "@/components/dashboard/admin-dashboard";
 import { computeGroupAggregateReport } from "@/lib/aggregate-server";
 
 export default async function DashboardPage() {
+  const ssrNonce = crypto.randomUUID();
   const supabase = await createClient();
   const user = await getAuthenticatedUser(supabase);
 
@@ -24,13 +24,13 @@ export default async function DashboardPage() {
       statement = await getMemberPersonalStatement(supabase, profile.member_id);
     }
     if (statement) {
-      return <MemberDashboard initialData={statement} />;
+      return <MemberDashboard initialData={statement} ssrNonce={ssrNonce} />;
     }
   }
 
   if (profile?.role === "group_ledger_viewer") {
     const aggregateReport = await computeGroupAggregateReport();
-    return <GroupLedgerViewerDashboard initialReport={aggregateReport} />;
+    return <GroupLedgerViewerDashboard initialReport={aggregateReport} ssrNonce={ssrNonce} />;
   }
 
   let summary: GroupSummary;
@@ -69,6 +69,7 @@ export default async function DashboardPage() {
       initialRecentDeposits={recentDeposits}
       initialTodayMeals={todayMeals}
       isTableMissing={isTableMissing}
+      ssrNonce={ssrNonce}
     />
   );
 }

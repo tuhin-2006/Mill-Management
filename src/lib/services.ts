@@ -24,7 +24,7 @@ import {
   TrashCategory,
   TrashItem,
 } from "@/types";
-import { getTodayInDhaka, getWeekdayName, isFridayDate } from "@/lib/date";
+import { getPresetDateRange, getTodayInDhaka, getWeekdayName, isFridayDate } from "@/lib/date";
 import {
   buildEmailTrashRecord,
   buildMealTrashRecord,
@@ -39,7 +39,7 @@ import {
 } from "@/lib/trash";
 
 // ==============================================================================
-// In-Memory Fast Cache (Zero-latency client navigation & instant revalidation)
+// In-Memory Fast Cache & Request Deduplication (Zero-latency client navigation)
 // ==============================================================================
 interface CacheItem<T> {
   data: T;
@@ -47,7 +47,11 @@ interface CacheItem<T> {
 }
 
 const memoryCache = new Map<string, CacheItem<unknown>>();
-const DEFAULT_TTL_MS = 30_000; // 30 seconds TTL for fast client navigation
+const inFlightRequests = new Map<string, Promise<unknown>>();
+const CLIENT_TTL_MS = 300_000; // 5 minutes TTL (actively invalidated by mutations & Realtime)
+const SERVER_PROFILE_TTL_MS = 5_000; // Short per-user TTL for SSR layout+page deduplication
+let cacheMutationVersion = 0;
+const seenSsrNonces = new Map<string, number>();
 
 type CacheInvalidationListener = (prefix?: string) => void;
 const invalidationListeners = new Set<CacheInvalidationListener>();
@@ -67,12 +71,28 @@ export function onCacheInvalidated(listener: CacheInvalidationListener): () => v
  * Used by real-time notification handlers to prevent infinite recursion loops.
  */
 export function clearCacheSilently(prefix?: string): void {
+  if (
+    typeof window !== "undefined" &&
+    (!prefix ||
+      !["trash", "email_logs", "user_credentials"].some((p) =>
+        prefix.startsWith(p)
+      ))
+  ) {
+    cacheMutationVersion += 1;
+  }
+
   if (!prefix) {
     memoryCache.clear();
+    inFlightRequests.clear();
   } else {
     for (const key of memoryCache.keys()) {
       if (key.startsWith(prefix)) {
         memoryCache.delete(key);
+      }
+    }
+    for (const key of inFlightRequests.keys()) {
+      if (key.startsWith(prefix)) {
+        inFlightRequests.delete(key);
       }
     }
   }
@@ -95,12 +115,20 @@ export function invalidateCache(prefix?: string): void {
 }
 
 /**
- * Retrieves a cached item if within TTL
+ * Retrieves a cached item if within TTL.
+ * On the server, only short-lived user-keyed profile entries are reused to avoid cross-request staleness.
  */
 export function getFromCache<T>(key: string): T | null {
+  const isBrowser = typeof window !== "undefined";
+  if (!isBrowser && !key.startsWith("user_profile_")) {
+    return null;
+  }
+
   const item = memoryCache.get(key);
   if (!item) return null;
-  if (Date.now() - item.timestamp > DEFAULT_TTL_MS) {
+
+  const ttl = isBrowser ? CLIENT_TTL_MS : SERVER_PROFILE_TTL_MS;
+  if (Date.now() - item.timestamp > ttl) {
     memoryCache.delete(key);
     return null;
   }
@@ -111,12 +139,54 @@ export function getFromCache<T>(key: string): T | null {
  * Returns currently cached data regardless of TTL (for instant Stale-While-Revalidate render)
  */
 export function getCachedItem<T>(key: string): T | null {
+  if (typeof window === "undefined") return null;
   const item = memoryCache.get(key);
   return item ? (item.data as T) : null;
 }
 
 export function setToCache<T>(key: string, data: T): void {
+  if (typeof window === "undefined" && !key.startsWith("user_profile_")) {
+    return;
+  }
   memoryCache.set(key, { data, timestamp: Date.now() });
+}
+
+/**
+ * Deduplicates concurrent client fetches for the same cache key and stores the result if still current.
+ */
+async function withClientCache<T>(
+  key: string,
+  fetcher: () => Promise<T>
+): Promise<T> {
+  if (typeof window === "undefined") {
+    return fetcher();
+  }
+
+  const cached = getFromCache<T>(key);
+  if (cached !== null) {
+    return cached;
+  }
+
+  const existingPromise = inFlightRequests.get(key) as Promise<T> | undefined;
+  if (existingPromise) {
+    return existingPromise;
+  }
+
+  const wrappedPromise: Promise<T> = fetcher()
+    .then((result) => {
+      if (inFlightRequests.get(key) === wrappedPromise) {
+        setToCache(key, result);
+      }
+      return result;
+    })
+    .finally(() => {
+      if (inFlightRequests.get(key) === wrappedPromise) {
+        inFlightRequests.delete(key);
+      }
+    });
+
+  inFlightRequests.set(key, wrappedPromise);
+  return wrappedPromise;
 }
 
 /**
@@ -141,27 +211,23 @@ export const DEFAULT_SETTINGS: Settings = {
  * 1. Fetch system settings
  */
 export async function getSettings(supabase: SupabaseClient): Promise<Settings> {
-  const cached = getFromCache<Settings>("settings");
-  if (cached) return cached;
+  return withClientCache("settings", async () => {
+    const { data, error } = await supabase
+      .from("settings")
+      .select("*")
+      .eq("id", 1)
+      .single();
 
-  const { data, error } = await supabase
-    .from("settings")
-    .select("*")
-    .eq("id", 1)
-    .single();
+    if (error || !data) {
+      return DEFAULT_SETTINGS;
+    }
 
-  if (error || !data) {
-    return DEFAULT_SETTINGS;
-  }
-
-  const result: Settings = {
-    ...data,
-    meal_price: Number(data.meal_price),
-    friday_meal_price: data.friday_meal_price != null ? Number(data.friday_meal_price) : 120.0,
-  };
-
-  setToCache("settings", result);
-  return result;
+    return {
+      ...data,
+      meal_price: Number(data.meal_price),
+      friday_meal_price: data.friday_meal_price != null ? Number(data.friday_meal_price) : 120.0,
+    };
+  });
 }
 
 /**
@@ -228,21 +294,18 @@ export async function updateSettings(
  * 3. Fetch all members
  */
 export async function getMembers(supabase: SupabaseClient): Promise<Member[]> {
-  const cached = getFromCache<Member[]>("members");
-  if (cached) return cached;
+  return withClientCache("members", async () => {
+    const { data, error } = await supabase
+      .from("members")
+      .select("*")
+      .order("name", { ascending: true });
 
-  const { data, error } = await supabase
-    .from("members")
-    .select("*")
-    .order("name", { ascending: true });
+    if (error) {
+      throw new Error(`Failed to fetch members: ${error.message}`);
+    }
 
-  if (error) {
-    throw new Error(`Failed to fetch members: ${error.message}`);
-  }
-
-  const result = data || [];
-  setToCache("members", result);
-  return result;
+    return data || [];
+  });
 }
 
 /**
@@ -392,16 +455,18 @@ export async function getEmailLogs(
   supabase: SupabaseClient,
   limit = 20
 ) {
-  const { data, error } = await supabase
-    .from("email_logs")
-    .select("*, member:members(name)")
-    .order("created_at", { ascending: false })
-    .limit(limit);
+  return withClientCache(`email_logs_${limit}`, async () => {
+    const { data, error } = await supabase
+      .from("email_logs")
+      .select("*, member:members(name)")
+      .order("created_at", { ascending: false })
+      .limit(limit);
 
-  if (error) {
-    return [];
-  }
-  return data || [];
+    if (error) {
+      return [];
+    }
+    return data || [];
+  });
 }
 
 /**
@@ -435,6 +500,7 @@ export async function deleteEmailLog(
     throw new Error(`Failed to delete email log: ${error.message}`);
   }
   invalidateCache("trash");
+  invalidateCache("email_logs");
 }
 
 /**
@@ -481,6 +547,7 @@ export async function clearEmailLogs(
   }
 
   invalidateCache("trash");
+  invalidateCache("email_logs");
   return logs.length;
 }
 
@@ -553,6 +620,40 @@ export async function deleteMember(
 }
 
 /**
+ * Internal shared base query for all meal entries (deduplicated & cached on client)
+ */
+async function getRawMealEntries(supabase: SupabaseClient): Promise<MealEntry[]> {
+  return withClientCache("meal_entries_raw", async () => {
+    const { data, error } = await supabase.from("meal_entries").select("*");
+    if (error) {
+      if (error.code === "42P01" || error.code === "PGRST205") return [];
+      throw new Error(`Failed to fetch meal entries: ${error.message}`);
+    }
+    return (data || []).map((m) => ({
+      ...m,
+      unit_price: Number(m.unit_price),
+    }));
+  });
+}
+
+/**
+ * Internal shared base query for all balance adjustments (deduplicated & cached on client)
+ */
+async function getRawAdjustments(supabase: SupabaseClient): Promise<Adjustment[]> {
+  return withClientCache("adjustments_raw", async () => {
+    const { data, error } = await supabase.from("adjustments").select("*");
+    if (error) {
+      if (error.code === "42P01" || error.code === "PGRST205") return [];
+      throw new Error(`Failed to fetch adjustments: ${error.message}`);
+    }
+    return (data || []).map((a) => ({
+      ...a,
+      amount: Number(a.amount),
+    }));
+  });
+}
+
+/**
  * 6. Get meal entries for a specific date
  */
 export async function getMealsForDate(
@@ -560,25 +661,38 @@ export async function getMealsForDate(
   dateString: string
 ): Promise<MealEntry[]> {
   const cacheKey = `meals_date_${dateString}`;
-  const cached = getFromCache<MealEntry[]>(cacheKey);
-  if (cached) return cached;
 
-  const { data, error } = await supabase
-    .from("meal_entries")
-    .select("*, member:members(*)")
-    .eq("meal_date", dateString);
+  return withClientCache(cacheKey, async () => {
+    // Fast path: derive from cached raw meal entries in memory when available
+    if (typeof window !== "undefined") {
+      const cachedRawMeals = getFromCache<MealEntry[]>("meal_entries_raw");
+      if (cachedRawMeals) {
+        const cachedMembers = getFromCache<Member[]>("members");
+        const membersMap = cachedMembers ? new Map(cachedMembers.map((m) => [m.id, m])) : null;
+        return cachedRawMeals
+          .filter((row) => row.meal_date === dateString)
+          .map((row) => ({
+            ...row,
+            member: row.member || membersMap?.get(row.member_id),
+          }));
+      }
+    }
 
-  if (error) {
-    if (error.code === "42P01" || error.code === "PGRST205") return [];
-    throw new Error(`Failed to fetch meals for date: ${error.message}`);
-  }
+    const { data, error } = await supabase
+      .from("meal_entries")
+      .select("*, member:members(*)")
+      .eq("meal_date", dateString);
 
-  const result: MealEntry[] = (data || []).map((row) => ({
-    ...row,
-    unit_price: Number(row.unit_price),
-  }));
-  setToCache(cacheKey, result);
-  return result;
+    if (error) {
+      if (error.code === "42P01" || error.code === "PGRST205") return [];
+      throw new Error(`Failed to fetch meals for date: ${error.message}`);
+    }
+
+    return (data || []).map((row) => ({
+      ...row,
+      unit_price: Number(row.unit_price),
+    }));
+  });
 }
 
 /**
@@ -685,26 +799,22 @@ export async function deleteDailyMeals(
  * 9. Fetch deposits with member details
  */
 export async function getDeposits(supabase: SupabaseClient): Promise<Deposit[]> {
-  const cached = getFromCache<Deposit[]>("deposits");
-  if (cached) return cached;
+  return withClientCache("deposits", async () => {
+    const { data, error } = await supabase
+      .from("deposits")
+      .select("*, member:members(*)")
+      .order("deposit_date", { ascending: false });
 
-  const { data, error } = await supabase
-    .from("deposits")
-    .select("*, member:members(*)")
-    .order("deposit_date", { ascending: false });
+    if (error) {
+      if (error.code === "42P01" || error.code === "PGRST205") return [];
+      throw new Error(`Failed to fetch deposits: ${error.message}`);
+    }
 
-  if (error) {
-    if (error.code === "42P01" || error.code === "PGRST205") return [];
-    throw new Error(`Failed to fetch deposits: ${error.message}`);
-  }
-
-  const result: Deposit[] = (data || []).map((d) => ({
-    ...d,
-    amount: Number(d.amount),
-  }));
-
-  setToCache("deposits", result);
-  return result;
+    return (data || []).map((d) => ({
+      ...d,
+      amount: Number(d.amount),
+    }));
+  });
 }
 
 /**
@@ -832,136 +942,116 @@ export interface DashboardData {
 export async function getDashboardData(
   supabase: SupabaseClient
 ): Promise<DashboardData> {
-  const cached = getFromCache<DashboardData>("dashboard_data");
-  if (cached) return cached;
+  return withClientCache("dashboard_data", async () => {
+    const today = getTodayInDhaka();
 
-  const today = getTodayInDhaka();
+    // Reuse deduplicated/cached table datasets in parallel
+    const [members, rawMeals, allDeposits, allAdjustments] = await Promise.all([
+      getMembers(supabase),
+      getRawMealEntries(supabase),
+      getDeposits(supabase),
+      getRawAdjustments(supabase),
+    ]);
 
-  // Execute essential tables in parallel in a single round-trip!
-  const [membersRes, mealsRes, depositsRes, adjustmentsRes] = await Promise.all([
-    supabase.from("members").select("*").order("name", { ascending: true }),
-    supabase.from("meal_entries").select("*"),
-    supabase.from("deposits").select("*, member:members(*)").order("deposit_date", { ascending: false }),
-    supabase.from("adjustments").select("*"),
-  ]);
+    const membersMap = new Map(members.map((m) => [m.id, m]));
 
-  if (membersRes.error) {
-    throw new Error(membersRes.error.message);
-  }
+    const allMeals: MealEntry[] = rawMeals.map((m) => ({
+      ...m,
+      unit_price: Number(m.unit_price),
+      member: m.member || membersMap.get(m.member_id),
+    }));
 
-  const members: Member[] = membersRes.data || [];
-  const membersMap = new Map(members.map((m) => [m.id, m]));
+    // Today's meal entries
+    const todayMeals = allMeals.filter((m) => m.meal_date === today);
 
-  const allMeals: MealEntry[] = (mealsRes.data || []).map((m) => ({
-    ...m,
-    unit_price: Number(m.unit_price),
-    member: membersMap.get(m.member_id),
-  }));
+    // Recent 5 deposits
+    const recentDeposits = allDeposits.slice(0, 5);
 
-  const allDeposits: Deposit[] = (depositsRes.data || []).map((d) => ({
-    ...d,
-    amount: Number(d.amount),
-  }));
+    // Member summaries
+    const memberSummaries: MemberSummary[] = members.map((member) => {
+      const memberMeals = allMeals.filter((m) => m.member_id === member.id);
+      const memberDeposits = allDeposits.filter((d) => d.member_id === member.id);
+      const memberAdjustments = allAdjustments.filter((a) => a.member_id === member.id);
 
-  const allAdjustments: Adjustment[] = (adjustmentsRes.data || []).map((a) => ({
-    ...a,
-    amount: Number(a.amount),
-  }));
+      let totalLunch = 0;
+      let totalDinner = 0;
+      let totalCost = 0;
 
-  // Today's meal entries
-  const todayMeals = allMeals.filter((m) => m.meal_date === today);
+      for (const meal of memberMeals) {
+        if (meal.quantity > 0) {
+          if (meal.session === "lunch") totalLunch += meal.quantity;
+          if (meal.session === "dinner") totalDinner += meal.quantity;
+          totalCost += meal.quantity * meal.unit_price;
+        }
+      }
 
-  // Recent 5 deposits
-  const recentDeposits = allDeposits.slice(0, 5);
+      const totalDeposited = memberDeposits.reduce((acc, d) => acc + d.amount, 0);
+      const totalAdjusted = memberAdjustments.reduce((acc, a) => acc + a.amount, 0);
+      const balance = totalDeposited + totalAdjusted - totalCost;
 
-  // Member summaries
-  const memberSummaries: MemberSummary[] = members.map((member) => {
-    const memberMeals = allMeals.filter((m) => m.member_id === member.id);
-    const memberDeposits = allDeposits.filter((d) => d.member_id === member.id);
-    const memberAdjustments = allAdjustments.filter((a) => a.member_id === member.id);
+      return {
+        id: member.id,
+        name: member.name,
+        status: member.status,
+        total_meals: totalLunch + totalDinner,
+        total_lunch: totalLunch,
+        total_dinner: totalDinner,
+        total_meal_cost: totalCost,
+        total_deposited: totalDeposited,
+        initial_balance: totalAdjusted,
+        balance,
+      };
+    });
 
-    let totalLunch = 0;
-    let totalDinner = 0;
-    let totalCost = 0;
+    // Today's group statistics
+    let todayTotalMeals = 0;
+    let todayTotalCost = 0;
+    let todayLunchCount = 0;
+    let todayDinnerCount = 0;
 
-    for (const meal of memberMeals) {
+    for (const meal of todayMeals) {
       if (meal.quantity > 0) {
-        if (meal.session === "lunch") totalLunch += meal.quantity;
-        if (meal.session === "dinner") totalDinner += meal.quantity;
-        totalCost += meal.quantity * meal.unit_price;
+        todayTotalMeals += meal.quantity;
+        todayTotalCost += meal.quantity * meal.unit_price;
+        if (meal.session === "lunch") todayLunchCount += meal.quantity;
+        if (meal.session === "dinner") todayDinnerCount += meal.quantity;
       }
     }
 
-    const totalDeposited = memberDeposits.reduce((acc, d) => acc + d.amount, 0);
-    const totalAdjusted = memberAdjustments.reduce((acc, a) => acc + a.amount, 0);
-    const balance = totalDeposited + totalAdjusted - totalCost;
+    // All-time group financial statistics (including initial balance adjustments)
+    const totalGroupDeposit = allDeposits.reduce((acc, d) => acc + d.amount, 0);
+    const totalGroupAdjustment = allAdjustments.reduce((acc, a) => acc + a.amount, 0);
+    const totalGroupExpense = allMeals.reduce(
+      (acc, m) => acc + (m.quantity > 0 ? m.quantity * m.unit_price : 0),
+      0
+    );
+    const remainingGroupBalance = totalGroupDeposit + totalGroupAdjustment - totalGroupExpense;
+    const activeMembersCount = members.filter((m) => m.status === "active").length;
 
-    return {
-      id: member.id,
-      name: member.name,
-      status: member.status,
-      total_meals: totalLunch + totalDinner,
-      total_lunch: totalLunch,
-      total_dinner: totalDinner,
-      total_meal_cost: totalCost,
-      total_deposited: totalDeposited,
-      initial_balance: totalAdjusted,
-      balance,
+    const summary: GroupSummary = {
+      today_date: today,
+      today_total_meals: todayTotalMeals,
+      today_total_cost: todayTotalCost,
+      today_lunch_count: todayLunchCount,
+      today_dinner_count: todayDinnerCount,
+      total_group_deposit: totalGroupDeposit,
+      total_group_adjustment: totalGroupAdjustment,
+      total_group_expense: totalGroupExpense,
+      remaining_group_balance: remainingGroupBalance,
+      active_members_count: activeMembersCount,
+      total_members_count: members.length,
+      member_summaries: memberSummaries,
     };
+
+    const dashboardData: DashboardData = {
+      summary,
+      todayMeals,
+      recentDeposits,
+    };
+
+    setToCache("group_summary", summary);
+    return dashboardData;
   });
-
-  // Today's group statistics
-  let todayTotalMeals = 0;
-  let todayTotalCost = 0;
-  let todayLunchCount = 0;
-  let todayDinnerCount = 0;
-
-  for (const meal of todayMeals) {
-    if (meal.quantity > 0) {
-      todayTotalMeals += meal.quantity;
-      todayTotalCost += meal.quantity * meal.unit_price;
-      if (meal.session === "lunch") todayLunchCount += meal.quantity;
-      if (meal.session === "dinner") todayDinnerCount += meal.quantity;
-    }
-  }
-
-  // All-time group financial statistics (including initial balance adjustments)
-  const totalGroupDeposit = allDeposits.reduce((acc, d) => acc + d.amount, 0);
-  const totalGroupAdjustment = allAdjustments.reduce((acc, a) => acc + a.amount, 0);
-  const totalGroupExpense = allMeals.reduce(
-    (acc, m) => acc + (m.quantity > 0 ? m.quantity * m.unit_price : 0),
-    0
-  );
-  const remainingGroupBalance = totalGroupDeposit + totalGroupAdjustment - totalGroupExpense;
-  const activeMembersCount = members.filter((m) => m.status === "active").length;
-
-  const summary: GroupSummary = {
-    today_date: today,
-    today_total_meals: todayTotalMeals,
-    today_total_cost: todayTotalCost,
-    today_lunch_count: todayLunchCount,
-    today_dinner_count: todayDinnerCount,
-    total_group_deposit: totalGroupDeposit,
-    total_group_adjustment: totalGroupAdjustment,
-    total_group_expense: totalGroupExpense,
-    remaining_group_balance: remainingGroupBalance,
-    active_members_count: activeMembersCount,
-    total_members_count: members.length,
-    member_summaries: memberSummaries,
-  };
-
-  const dashboardData: DashboardData = {
-    summary,
-    todayMeals,
-    recentDeposits,
-  };
-
-  setToCache("dashboard_data", dashboardData);
-  setToCache("group_summary", summary);
-  setToCache("members", members);
-  setToCache("deposits", allDeposits);
-
-  return dashboardData;
 }
 
 /**
@@ -970,114 +1060,96 @@ export async function getDashboardData(
 export async function getGroupSummary(
   supabase: SupabaseClient
 ): Promise<GroupSummary> {
-  const cached = getFromCache<GroupSummary>("group_summary");
-  if (cached) return cached;
+  return withClientCache("group_summary", async () => {
+    const today = getTodayInDhaka();
 
-  const today = getTodayInDhaka();
+    // Reuse deduplicated/cached table datasets in parallel
+    const [members, allMeals, allDeposits, allAdjustments] = await Promise.all([
+      getMembers(supabase),
+      getRawMealEntries(supabase),
+      getDeposits(supabase),
+      getRawAdjustments(supabase),
+    ]);
 
-  // Fetch parallel datasets
-  const [membersRes, mealsRes, depositsRes, adjustmentsRes] = await Promise.all([
-    supabase.from("members").select("*").order("name", { ascending: true }),
-    supabase.from("meal_entries").select("*"),
-    supabase.from("deposits").select("*"),
-    supabase.from("adjustments").select("*"),
-  ]);
+    const todayMeals: MealEntry[] = allMeals.filter((m) => m.meal_date === today);
 
-  if (membersRes.error) {
-    throw new Error(membersRes.error.message);
-  }
+    // Member summaries map
+    const memberSummaries: MemberSummary[] = members.map((member) => {
+      const memberMeals = allMeals.filter((m) => m.member_id === member.id);
+      const memberDeposits = allDeposits.filter((d) => d.member_id === member.id);
+      const memberAdjustments = allAdjustments.filter((a) => a.member_id === member.id);
 
-  const members: Member[] = membersRes.data || [];
-  const allMeals: MealEntry[] = (mealsRes.data || []).map((m) => ({
-    ...m,
-    unit_price: Number(m.unit_price),
-  }));
-  const allDeposits: Deposit[] = (depositsRes.data || []).map((d) => ({
-    ...d,
-    amount: Number(d.amount),
-  }));
-  const allAdjustments: Adjustment[] = (adjustmentsRes.data || []).map((a) => ({
-    ...a,
-    amount: Number(a.amount),
-  }));
-  const todayMeals: MealEntry[] = allMeals.filter((m) => m.meal_date === today);
+      let totalLunch = 0;
+      let totalDinner = 0;
+      let totalCost = 0;
 
-  // Member summaries map
-  const memberSummaries: MemberSummary[] = members.map((member) => {
-    const memberMeals = allMeals.filter((m) => m.member_id === member.id);
-    const memberDeposits = allDeposits.filter((d) => d.member_id === member.id);
-    const memberAdjustments = allAdjustments.filter((a) => a.member_id === member.id);
+      for (const meal of memberMeals) {
+        if (meal.quantity > 0) {
+          if (meal.session === "lunch") totalLunch += meal.quantity;
+          if (meal.session === "dinner") totalDinner += meal.quantity;
+          totalCost += meal.quantity * meal.unit_price;
+        }
+      }
 
-    let totalLunch = 0;
-    let totalDinner = 0;
-    let totalCost = 0;
+      const totalDeposited = memberDeposits.reduce((acc, d) => acc + d.amount, 0);
+      const totalAdjusted = memberAdjustments.reduce((acc, a) => acc + a.amount, 0);
+      const balance = totalDeposited + totalAdjusted - totalCost;
 
-    for (const meal of memberMeals) {
+      return {
+        id: member.id,
+        name: member.name,
+        status: member.status,
+        total_meals: totalLunch + totalDinner,
+        total_lunch: totalLunch,
+        total_dinner: totalDinner,
+        total_meal_cost: totalCost,
+        total_deposited: totalDeposited,
+        initial_balance: totalAdjusted,
+        balance,
+      };
+    });
+
+    // Today's group statistics
+    let todayTotalMeals = 0;
+    let todayTotalCost = 0;
+    let todayLunchCount = 0;
+    let todayDinnerCount = 0;
+
+    for (const meal of todayMeals) {
       if (meal.quantity > 0) {
-        if (meal.session === "lunch") totalLunch += meal.quantity;
-        if (meal.session === "dinner") totalDinner += meal.quantity;
-        totalCost += meal.quantity * meal.unit_price;
+        todayTotalMeals += meal.quantity;
+        todayTotalCost += meal.quantity * meal.unit_price;
+        if (meal.session === "lunch") todayLunchCount += meal.quantity;
+        if (meal.session === "dinner") todayDinnerCount += meal.quantity;
       }
     }
 
-    const totalDeposited = memberDeposits.reduce((acc, d) => acc + d.amount, 0);
-    const totalAdjusted = memberAdjustments.reduce((acc, a) => acc + a.amount, 0);
-    const balance = totalDeposited + totalAdjusted - totalCost;
+    // All-time group financial statistics (incorporating initial balance adjustments)
+    const totalGroupDeposit = allDeposits.reduce((acc, d) => acc + d.amount, 0);
+    const totalGroupAdjustment = allAdjustments.reduce((acc, a) => acc + a.amount, 0);
+    const totalGroupExpense = allMeals.reduce(
+      (acc, m) => acc + (m.quantity > 0 ? m.quantity * m.unit_price : 0),
+      0
+    );
+    const remainingGroupBalance = totalGroupDeposit + totalGroupAdjustment - totalGroupExpense;
+
+    const activeMembersCount = members.filter((m) => m.status === "active").length;
 
     return {
-      id: member.id,
-      name: member.name,
-      status: member.status,
-      total_meals: totalLunch + totalDinner,
-      total_lunch: totalLunch,
-      total_dinner: totalDinner,
-      total_meal_cost: totalCost,
-      total_deposited: totalDeposited,
-      initial_balance: totalAdjusted,
-      balance,
+      today_date: today,
+      today_total_meals: todayTotalMeals,
+      today_total_cost: todayTotalCost,
+      today_lunch_count: todayLunchCount,
+      today_dinner_count: todayDinnerCount,
+      total_group_deposit: totalGroupDeposit,
+      total_group_adjustment: totalGroupAdjustment,
+      total_group_expense: totalGroupExpense,
+      remaining_group_balance: remainingGroupBalance,
+      active_members_count: activeMembersCount,
+      total_members_count: members.length,
+      member_summaries: memberSummaries,
     };
   });
-
-  // Today's group statistics
-  let todayTotalMeals = 0;
-  let todayTotalCost = 0;
-  let todayLunchCount = 0;
-  let todayDinnerCount = 0;
-
-  for (const meal of todayMeals) {
-    if (meal.quantity > 0) {
-      todayTotalMeals += meal.quantity;
-      todayTotalCost += meal.quantity * meal.unit_price;
-      if (meal.session === "lunch") todayLunchCount += meal.quantity;
-      if (meal.session === "dinner") todayDinnerCount += meal.quantity;
-    }
-  }
-
-  // All-time group financial statistics (incorporating initial balance adjustments)
-  const totalGroupDeposit = allDeposits.reduce((acc, d) => acc + d.amount, 0);
-  const totalGroupAdjustment = allAdjustments.reduce((acc, a) => acc + a.amount, 0);
-  const totalGroupExpense = allMeals.reduce(
-    (acc, m) => acc + (m.quantity > 0 ? m.quantity * m.unit_price : 0),
-    0
-  );
-  const remainingGroupBalance = totalGroupDeposit + totalGroupAdjustment - totalGroupExpense;
-
-  const activeMembersCount = members.filter((m) => m.status === "active").length;
-
-  return {
-    today_date: today,
-    today_total_meals: todayTotalMeals,
-    today_total_cost: todayTotalCost,
-    today_lunch_count: todayLunchCount,
-    today_dinner_count: todayDinnerCount,
-    total_group_deposit: totalGroupDeposit,
-    total_group_adjustment: totalGroupAdjustment,
-    total_group_expense: totalGroupExpense,
-    remaining_group_balance: remainingGroupBalance,
-    active_members_count: activeMembersCount,
-    total_members_count: members.length,
-    member_summaries: memberSummaries,
-  };
 }
 
 /**
@@ -1088,62 +1160,53 @@ export async function getDailyLedger(
   startDate?: string,
   endDate?: string
 ): Promise<DailyLedgerRow[]> {
-  let query = supabase
-    .from("meal_entries")
-    .select("*")
-    .order("meal_date", { ascending: false });
+  const cacheKey = `daily_ledger_${startDate || "all"}_${endDate || "all"}`;
+  return withClientCache(cacheKey, async () => {
+    const rawMeals = await getRawMealEntries(supabase);
+    const entries = rawMeals.filter((m) => {
+      if (startDate && m.meal_date < startDate) return false;
+      if (endDate && m.meal_date > endDate) return false;
+      return true;
+    });
 
-  if (startDate) query = query.gte("meal_date", startDate);
-  if (endDate) query = query.lte("meal_date", endDate);
-
-  const { data, error } = await query;
-  if (error) {
-    if (error.code === "42P01" || error.code === "PGRST205") return [];
-    throw new Error(`Failed to fetch daily ledger: ${error.message}`);
-  }
-
-  const entries: MealEntry[] = (data || []).map((d) => ({
-    ...d,
-    unit_price: Number(d.unit_price),
-  }));
-
-  // Group entries by date
-  const mapByDate = new Map<string, MealEntry[]>();
-  for (const entry of entries) {
-    const list = mapByDate.get(entry.meal_date) || [];
-    list.push(entry);
-    mapByDate.set(entry.meal_date, list);
-  }
-
-  const rows: DailyLedgerRow[] = [];
-  for (const [date, list] of mapByDate.entries()) {
-    let lunchCount = 0;
-    let dinnerCount = 0;
-    let totalCost = 0;
-    const membersAte = new Set<string>();
-
-    for (const item of list) {
-      if (item.quantity > 0) {
-        membersAte.add(item.member_id);
-        totalCost += item.quantity * item.unit_price;
-        if (item.session === "lunch") lunchCount += item.quantity;
-        if (item.session === "dinner") dinnerCount += item.quantity;
-      }
+    // Group entries by date
+    const mapByDate = new Map<string, MealEntry[]>();
+    for (const entry of entries) {
+      const list = mapByDate.get(entry.meal_date) || [];
+      list.push(entry);
+      mapByDate.set(entry.meal_date, list);
     }
 
-    rows.push({
-      meal_date: date,
-      day_name: getWeekdayName(date),
-      is_friday: isFridayDate(date),
-      lunch_count: lunchCount,
-      dinner_count: dinnerCount,
-      total_meals: lunchCount + dinnerCount,
-      total_cost: totalCost,
-      active_members_ate: membersAte.size,
-    });
-  }
+    const rows: DailyLedgerRow[] = [];
+    for (const [date, list] of mapByDate.entries()) {
+      let lunchCount = 0;
+      let dinnerCount = 0;
+      let totalCost = 0;
+      const membersAte = new Set<string>();
 
-  return rows.sort((a, b) => b.meal_date.localeCompare(a.meal_date));
+      for (const item of list) {
+        if (item.quantity > 0) {
+          membersAte.add(item.member_id);
+          totalCost += item.quantity * item.unit_price;
+          if (item.session === "lunch") lunchCount += item.quantity;
+          if (item.session === "dinner") dinnerCount += item.quantity;
+        }
+      }
+
+      rows.push({
+        meal_date: date,
+        day_name: getWeekdayName(date),
+        is_friday: isFridayDate(date),
+        lunch_count: lunchCount,
+        dinner_count: dinnerCount,
+        total_meals: lunchCount + dinnerCount,
+        total_cost: totalCost,
+        active_members_ate: membersAte.size,
+      });
+    }
+
+    return rows.sort((a, b) => b.meal_date.localeCompare(a.meal_date));
+  });
 }
 
 /**
@@ -1274,49 +1337,40 @@ export async function getPeriodLedgerReport(
 ): Promise<PeriodLedgerReport> {
   const isMemberFiltered = Boolean(memberId && memberId !== "all");
   const cacheKey = `period_ledger_${startDate || "all"}_${endDate || "all"}_${memberId || "all"}`;
-  const cached = getFromCache<PeriodLedgerReport>(cacheKey);
-  if (cached) return cached;
 
-  const [membersRes, mealsRes, depositsRes, adjustmentsRes] = await Promise.all([
-    supabase.from("members").select("*").order("name", { ascending: true }),
-    supabase.from("meal_entries").select("*"),
-    supabase.from("deposits").select("*"),
-    supabase.from("adjustments").select("*"),
-  ]);
+  return withClientCache(cacheKey, async () => {
+    let members: Member[] = [];
+    let meals: MealEntry[] = [];
+    let deposits: Deposit[] = [];
+    let adjustments: Adjustment[] = [];
 
-  if (membersRes.error) {
-    if (membersRes.error.code === "42P01" || membersRes.error.code === "PGRST205") {
-      return {
-        startDate,
-        endDate,
-        selectedMemberId: memberId || "all",
-        opening: { total_meals: 0, total_cost: 0, total_deposit: 0, balance: 0, unpaid: 0, advance: 0 },
-        period: { total_meals: 0, lunch_count: 0, dinner_count: 0, total_cost: 0, total_deposit: 0, net_flow: 0, active_days: 0 },
-        closing: { total_cost: 0, total_deposit: 0, balance: 0, unpaid: 0, advance: 0 },
-        dailyRows: [],
-        memberStatements: [],
-        paymentTransactions: [],
-      };
+    try {
+      [members, meals, deposits, adjustments] = await Promise.all([
+        getMembers(supabase),
+        getRawMealEntries(supabase),
+        getDeposits(supabase),
+        getRawAdjustments(supabase),
+      ]);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      if (msg.includes("42P01") || msg.includes("PGRST205")) {
+        return {
+          startDate,
+          endDate,
+          selectedMemberId: memberId || "all",
+          opening: { total_meals: 0, total_cost: 0, total_deposit: 0, balance: 0, unpaid: 0, advance: 0 },
+          period: { total_meals: 0, lunch_count: 0, dinner_count: 0, total_cost: 0, total_deposit: 0, net_flow: 0, active_days: 0 },
+          closing: { total_cost: 0, total_deposit: 0, balance: 0, unpaid: 0, advance: 0 },
+          dailyRows: [],
+          memberStatements: [],
+          paymentTransactions: [],
+        };
+      }
+      throw err;
     }
-    throw new Error(`Failed to load members for ledger: ${membersRes.error.message}`);
-  }
 
-  const members: Member[] = membersRes.data || [];
-  const targetMember = isMemberFiltered ? members.find((m) => m.id === memberId) : undefined;
-  const targetMemberName = targetMember?.name || "Unknown";
-
-  const meals: MealEntry[] = (mealsRes.data || []).map((m) => ({
-    ...m,
-    unit_price: Number(m.unit_price),
-  }));
-  const deposits: Deposit[] = (depositsRes.data || []).map((d) => ({
-    ...d,
-    amount: Number(d.amount),
-  }));
-  const adjustments: Adjustment[] = (adjustmentsRes?.data || []).map((a) => ({
-    ...a,
-    amount: Number(a.amount),
-  }));
+    const targetMember = isMemberFiltered ? members.find((m) => m.id === memberId) : undefined;
+    const targetMemberName = targetMember?.name || "Unknown";
 
   // Separate Opening (records strictly BEFORE startDate)
   let openingMealsCount = 0;
@@ -1668,8 +1722,8 @@ export async function getPeriodLedgerReport(
     dateGroupedPayments,
   };
 
-  setToCache(cacheKey, report);
-  return report;
+    return report;
+  });
 }
 
 /**
@@ -1744,6 +1798,54 @@ export async function getCurrentUserProfile(
   return result;
 }
 
+interface MemberRawDataset {
+  member: Member;
+  rawMeals: MealEntry[];
+  deposits: Deposit[];
+  adjustments: Adjustment[];
+}
+
+async function getMemberRawDatasets(
+  supabase: SupabaseClient,
+  memberId: string
+): Promise<MemberRawDataset | null> {
+  const rawCacheKey = `member_raw_${memberId}`;
+  if (typeof window !== "undefined") {
+    const cachedRaw = getFromCache<MemberRawDataset>(rawCacheKey);
+    if (cachedRaw) return cachedRaw;
+  }
+
+  return withClientCache(rawCacheKey, async () => {
+    const [memberRes, mealsRes, depositsRes, adjustmentsRes] = await Promise.all([
+      supabase.from("members").select("*").eq("id", memberId).single(),
+      supabase.from("meal_entries").select("*").eq("member_id", memberId),
+      supabase.from("deposits").select("*").eq("member_id", memberId).order("deposit_date", { ascending: false }),
+      supabase.from("adjustments").select("*").eq("member_id", memberId).order("adjustment_date", { ascending: false }),
+    ]);
+
+    if (memberRes.error || !memberRes.data) {
+      return null;
+    }
+
+    return {
+      member: memberRes.data as Member,
+      rawMeals: (mealsRes.data || []).map((m) => ({
+        ...m,
+        unit_price: Number(m.unit_price),
+        quantity: Number(m.quantity),
+      })),
+      deposits: (depositsRes.data || []).map((d) => ({
+        ...d,
+        amount: Number(d.amount),
+      })),
+      adjustments: (adjustmentsRes?.data || []).map((a) => ({
+        ...a,
+        amount: Number(a.amount),
+      })),
+    };
+  });
+}
+
 /**
  * 18. Member Personal Statement (For authenticated Member role)
  */
@@ -1754,34 +1856,13 @@ export async function getMemberPersonalStatement(
   endDate?: string
 ): Promise<MemberPersonalStatement | null> {
   const cacheKey = `member_statement_${memberId}_${startDate || "all"}_${endDate || "all"}`;
-  const cached = getFromCache<MemberPersonalStatement>(cacheKey);
-  if (cached) return cached;
+  return withClientCache(cacheKey, async () => {
+    const dataset = await getMemberRawDatasets(supabase, memberId);
+    if (!dataset) {
+      return null;
+    }
 
-  const [memberRes, mealsRes, depositsRes, adjustmentsRes] = await Promise.all([
-    supabase.from("members").select("*").eq("id", memberId).single(),
-    supabase.from("meal_entries").select("*").eq("member_id", memberId),
-    supabase.from("deposits").select("*").eq("member_id", memberId).order("deposit_date", { ascending: false }),
-    supabase.from("adjustments").select("*").eq("member_id", memberId).order("adjustment_date", { ascending: false }),
-  ]);
-
-  if (memberRes.error || !memberRes.data) {
-    return null;
-  }
-
-  const member: Member = memberRes.data;
-  const rawMeals: MealEntry[] = (mealsRes.data || []).map((m) => ({
-    ...m,
-    unit_price: Number(m.unit_price),
-    quantity: Number(m.quantity),
-  }));
-  const deposits: Deposit[] = (depositsRes.data || []).map((d) => ({
-    ...d,
-    amount: Number(d.amount),
-  }));
-  const adjustments: Adjustment[] = (adjustmentsRes?.data || []).map((a) => ({
-    ...a,
-    amount: Number(a.amount),
-  }));
+    const { member, rawMeals, deposits, adjustments } = dataset;
 
   // Filter meals, deposits & adjustments if period given
   const filteredMeals = rawMeals.filter((m) => {
@@ -1867,8 +1948,8 @@ export async function getMemberPersonalStatement(
     deposits: filteredDeposits, // Strictly real monetary deposits
   };
 
-  setToCache(cacheKey, result);
-  return result;
+    return result;
+  });
 }
 
 /**
@@ -1880,8 +1961,7 @@ export async function getGroupAggregateLedger(
   endDate?: string
 ): Promise<GroupAggregateReport> {
   const cacheKey = `group_aggregate_${startDate || "all"}_${endDate || "all"}`;
-  const cached = getFromCache<GroupAggregateReport>(cacheKey);
-  if (cached) return cached;
+  return withClientCache(cacheKey, async () => {
 
   // On client browser, fetch from the secure server-side aggregate API endpoint
   if (typeof window !== "undefined") {
@@ -1964,7 +2044,6 @@ export async function getGroupAggregateLedger(
       daily_payments,
     };
 
-    setToCache(cacheKey, finalResult);
     return finalResult;
   }
 
@@ -2124,8 +2203,32 @@ export async function getGroupAggregateLedger(
     daily_payments,
   };
 
-  setToCache(cacheKey, report);
-  return report;
+    return report;
+  });
+}
+
+export interface AdminCredentialInfo {
+  userId: string;
+  email: string;
+  displayUsername: string;
+  displayPassword: string | null;
+  role: string;
+  createdAt: string;
+  lastSignInAt: string | null;
+}
+
+/**
+ * Fetches member account credentials map (cached on client for instant /members load)
+ */
+export async function getAdminUserCredentials(): Promise<Record<string, AdminCredentialInfo>> {
+  return withClientCache("user_credentials", async () => {
+    const res = await fetch("/api/admin/user-credentials");
+    if (!res.ok) {
+      throw new Error("Failed to load user credentials");
+    }
+    const json = await res.json();
+    return (json.credentials || {}) as Record<string, AdminCredentialInfo>;
+  });
 }
 
 /**
@@ -2136,17 +2239,28 @@ export async function getTrashItems(
   category: TrashCategory | "all" = "all"
 ): Promise<TrashItem[]> {
   if (typeof window !== "undefined") {
-    const params = new URLSearchParams();
-    if (category && category !== "all") {
-      params.set("category", category);
-    }
-    const url = `/api/admin/trash${params.toString() ? `?${params.toString()}` : ""}`;
-    const res = await fetch(url, { cache: "no-store" });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(data.error || "Failed to load Trash items.");
-    }
-    return (data.items || []) as TrashItem[];
+    const cacheKey = `trash_items_${category}`;
+    return withClientCache(cacheKey, async () => {
+      // Fast path: filter cached full trash list when available
+      if (category !== "all") {
+        const cachedAll = getFromCache<TrashItem[]>("trash_items_all");
+        if (cachedAll) {
+          return cachedAll.filter((item) => item.category === category);
+        }
+      }
+
+      const params = new URLSearchParams();
+      if (category && category !== "all") {
+        params.set("category", category);
+      }
+      const url = `/api/admin/trash${params.toString() ? `?${params.toString()}` : ""}`;
+      const res = await fetch(url, { cache: "no-store" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to load Trash items.");
+      }
+      return (data.items || []) as TrashItem[];
+    });
   }
   return fetchTrashItems(supabase, category);
 }
@@ -2199,4 +2313,157 @@ export async function emptyTrash(
 }
 
 export { purgeExpiredTrashItems };
+
+/**
+ * Synchronizes SSR-rendered Dashboard props with the client cache & Router Cache.
+ * Seeds memoryCache on first fresh load and triggers non-blocking refresh if a mutation
+ * occurred while returning via the Next.js Client Router Cache.
+ */
+export function syncSsrDashboardCache(
+  ssrNonce: string | undefined,
+  cacheKey: string,
+  seedFn: () => void,
+  onStale: () => void
+): void {
+  if (typeof window === "undefined") return;
+
+  if (!ssrNonce) {
+    if (getFromCache(cacheKey) === null) {
+      onStale();
+    }
+    return;
+  }
+
+  const prevVersion = seenSsrNonces.get(ssrNonce);
+  if (prevVersion !== undefined) {
+    if (cacheMutationVersion !== prevVersion || getFromCache(cacheKey) === null) {
+      seenSsrNonces.set(ssrNonce, cacheMutationVersion);
+      onStale();
+    }
+    return;
+  }
+
+  seenSsrNonces.set(ssrNonce, cacheMutationVersion);
+  if (cacheMutationVersion > 0 && getFromCache(cacheKey) === null) {
+    onStale();
+    return;
+  }
+
+  seedFn();
+}
+
+/**
+ * Background data warmup for instant zero-spinner navigation across role routes.
+ */
+export function warmClientDataForRole(
+  supabase: SupabaseClient,
+  role: UserRole,
+  memberId?: string | null
+): void {
+  if (typeof window === "undefined") return;
+  const thisMonth = getPresetDateRange("this_month");
+
+  if (role === "admin") {
+    const today = getTodayInDhaka();
+    void Promise.allSettled([
+      getSettings(supabase),
+      getDashboardData(supabase),
+      getMealsForDate(supabase, today),
+      getPeriodLedgerReport(supabase, thisMonth.startDate, thisMonth.endDate, "all"),
+      getEmailLogs(supabase, 100),
+      getAdminUserCredentials(),
+    ]).then(() => {
+      // Pre-compute default reports view in memory (0 extra queries once meal_entries_raw is warm)
+      void getDailyLedger(supabase, thisMonth.startDate, thisMonth.endDate).catch(() => {});
+      void getTrashItems(supabase, "all").catch(() => {});
+    });
+    return;
+  }
+
+  if (role === "member" && memberId) {
+    void Promise.allSettled([
+      getMemberPersonalStatement(supabase, memberId),
+      getMemberPersonalStatement(supabase, memberId, thisMonth.startDate, thisMonth.endDate),
+      getPeriodLedgerReport(supabase, thisMonth.startDate, thisMonth.endDate, memberId),
+    ]);
+    return;
+  }
+
+  if (role === "group_ledger_viewer") {
+    void Promise.allSettled([
+      getGroupAggregateLedger(supabase),
+      getGroupAggregateLedger(supabase, thisMonth.startDate, thisMonth.endDate),
+    ]);
+  }
+}
+
+/**
+ * Pre-warms data for a specific destination route on hover / touch intent.
+ */
+export function warmRouteData(
+  supabase: SupabaseClient,
+  href: string,
+  role: UserRole,
+  memberId?: string | null
+): void {
+  if (typeof window === "undefined") return;
+  const thisMonth = getPresetDateRange("this_month");
+
+  if (href === "/") {
+    if (role === "admin") {
+      void getDashboardData(supabase).catch(() => {});
+    } else if (role === "member" && memberId) {
+      void getMemberPersonalStatement(supabase, memberId).catch(() => {});
+    } else if (role === "group_ledger_viewer") {
+      void getGroupAggregateLedger(supabase).catch(() => {});
+    }
+    return;
+  }
+
+  if (href === "/meals" && role === "admin") {
+    const today = getTodayInDhaka();
+    void Promise.allSettled([
+      getMembers(supabase),
+      getSettings(supabase),
+      getMealsForDate(supabase, today),
+    ]);
+  } else if (href === "/members" && role === "admin") {
+    void Promise.allSettled([
+      getMembers(supabase),
+      getGroupSummary(supabase),
+      getAdminUserCredentials(),
+    ]);
+  } else if (href === "/deposits" && role === "admin") {
+    void Promise.allSettled([
+      getMembers(supabase),
+      getDeposits(supabase),
+      getGroupSummary(supabase),
+    ]);
+  } else if (href === "/ledger" && role === "admin") {
+    void getPeriodLedgerReport(supabase, thisMonth.startDate, thisMonth.endDate, "all").catch(() => {});
+  } else if (href === "/reports") {
+    if (role === "group_ledger_viewer") {
+      void getGroupAggregateLedger(supabase, thisMonth.startDate, thisMonth.endDate).catch(() => {});
+    } else if (role === "admin") {
+      void Promise.allSettled([
+        getDailyLedger(supabase, thisMonth.startDate, thisMonth.endDate),
+        getGroupSummary(supabase),
+      ]);
+    }
+  } else if (href === "/email-reports" && role === "admin") {
+    void Promise.allSettled([
+      getMembers(supabase),
+      getSettings(supabase),
+      getEmailLogs(supabase, 100),
+    ]);
+  } else if (href === "/trash" && role === "admin") {
+    void getTrashItems(supabase, "all").catch(() => {});
+  } else if (href === "/settings" && role === "admin") {
+    void getSettings(supabase).catch(() => {});
+  } else if (href === "/my-meals" && role === "member" && memberId) {
+    void getPeriodLedgerReport(supabase, thisMonth.startDate, thisMonth.endDate, memberId).catch(() => {});
+  } else if ((href === "/my-deposits" || href === "/my-statement") && role === "member" && memberId) {
+    void getMemberPersonalStatement(supabase, memberId).catch(() => {});
+  }
+}
 

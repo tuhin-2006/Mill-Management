@@ -14,10 +14,12 @@ import {
   getGroupSummary,
   getCurrentUserProfile,
   getGroupAggregateLedger,
+  getCachedItem,
 } from "@/lib/services";
+import { useRealtime } from "@/lib/realtime/realtime-provider";
 import { formatBDT, formatDate, getTodayInDhaka, getPresetDateRange, DatePreset } from "@/lib/date";
 import { downloadCSV } from "@/lib/csv";
-import { DailyLedgerRow, MemberSummary, UserRole } from "@/types";
+import { DailyLedgerRow, GroupAggregateReport, GroupSummary, MemberSummary, UserRole } from "@/types";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -26,11 +28,8 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 
 export default function ReportsPage() {
-  const [userRole, setUserRole] = React.useState<UserRole>("admin");
-  const [ledgerRows, setLedgerRows] = React.useState<DailyLedgerRow[]>([]);
-  const [memberSummaries, setMemberSummaries] = React.useState<MemberSummary[]>([]);
-  const [groupLifetimeDeposits, setGroupLifetimeDeposits] = React.useState(0);
-  const [groupLifetimeExpenses, setGroupLifetimeExpenses] = React.useState(0);
+  const { userRole: contextRole } = useRealtime();
+  const resolvedInitialRole: UserRole = contextRole || "admin";
 
   // Filter range
   const today = getTodayInDhaka();
@@ -38,15 +37,76 @@ export default function ReportsPage() {
   const [startDate, setStartDate] = React.useState(firstDayOfMonth);
   const [endDate, setEndDate] = React.useState(today);
 
+  const [userRole, setUserRole] = React.useState<UserRole>(resolvedInitialRole);
+  const [ledgerRows, setLedgerRows] = React.useState<DailyLedgerRow[]>(() => {
+    if (resolvedInitialRole === "group_ledger_viewer") {
+      const agg = getCachedItem<GroupAggregateReport>(`group_aggregate_${firstDayOfMonth}_${today}`);
+      return agg
+        ? agg.daily_rows.map((r) => ({
+            meal_date: r.meal_date,
+            day_name: r.day_name,
+            is_friday: r.is_friday,
+            lunch_count: r.lunch_count,
+            dinner_count: r.dinner_count,
+            total_meals: r.total_meals,
+            total_cost: r.total_cost,
+            active_members_ate: 0,
+          }))
+        : [];
+    }
+    return getCachedItem<DailyLedgerRow[]>(`daily_ledger_${firstDayOfMonth}_${today}`) || [];
+  });
+  const [memberSummaries, setMemberSummaries] = React.useState<MemberSummary[]>(() => {
+    if (resolvedInitialRole === "group_ledger_viewer") return [];
+    return getCachedItem<GroupSummary>("group_summary")?.member_summaries || [];
+  });
+  const [groupLifetimeDeposits, setGroupLifetimeDeposits] = React.useState<number>(() => {
+    if (resolvedInitialRole === "group_ledger_viewer") {
+      return getCachedItem<GroupAggregateReport>(`group_aggregate_${firstDayOfMonth}_${today}`)?.lifetime.total_deposits || 0;
+    }
+    const sum = getCachedItem<GroupSummary>("group_summary");
+    return sum ? sum.total_group_deposit + (sum.total_group_adjustment ?? 0) : 0;
+  });
+  const [groupLifetimeExpenses, setGroupLifetimeExpenses] = React.useState<number>(() => {
+    if (resolvedInitialRole === "group_ledger_viewer") {
+      return getCachedItem<GroupAggregateReport>(`group_aggregate_${firstDayOfMonth}_${today}`)?.lifetime.total_expenses || 0;
+    }
+    return getCachedItem<GroupSummary>("group_summary")?.total_group_expense || 0;
+  });
+
   React.useEffect(() => {
     async function fetchReportData() {
       try {
         const supabase = createClient();
-        const profile = await getCurrentUserProfile(supabase);
-        const role = profile?.role || "admin";
+        let role: UserRole | undefined = contextRole;
+        if (!role) {
+          const profile = await getCurrentUserProfile(supabase);
+          role = profile?.role || "admin";
+        }
         setUserRole(role);
 
         if (role === "group_ledger_viewer") {
+          // Hydrate cached range immediately if available
+          const cachedAgg = getCachedItem<GroupAggregateReport>(
+            `group_aggregate_${startDate || "all"}_${endDate || "all"}`
+          );
+          if (cachedAgg) {
+            setLedgerRows(
+              cachedAgg.daily_rows.map((r) => ({
+                meal_date: r.meal_date,
+                day_name: r.day_name,
+                is_friday: r.is_friday,
+                lunch_count: r.lunch_count,
+                dinner_count: r.dinner_count,
+                total_meals: r.total_meals,
+                total_cost: r.total_cost,
+                active_members_ate: 0,
+              }))
+            );
+            setGroupLifetimeDeposits(cachedAgg.lifetime.total_deposits);
+            setGroupLifetimeExpenses(cachedAgg.lifetime.total_expenses);
+          }
+
           // Strictly aggregate-only query for Group Ledger Viewer
           const agg = await getGroupAggregateLedger(supabase, startDate || undefined, endDate || undefined);
           const mappedRows: DailyLedgerRow[] = agg.daily_rows.map((r) => ({
@@ -63,6 +123,17 @@ export default function ReportsPage() {
           setGroupLifetimeDeposits(agg.lifetime.total_deposits);
           setGroupLifetimeExpenses(agg.lifetime.total_expenses);
         } else {
+          const cachedLedger = getCachedItem<DailyLedgerRow[]>(
+            `daily_ledger_${startDate || "all"}_${endDate || "all"}`
+          );
+          const cachedSum = getCachedItem<GroupSummary>("group_summary");
+          if (cachedLedger) setLedgerRows(cachedLedger);
+          if (cachedSum) {
+            setMemberSummaries(cachedSum.member_summaries);
+            setGroupLifetimeDeposits(cachedSum.total_group_deposit + (cachedSum.total_group_adjustment ?? 0));
+            setGroupLifetimeExpenses(cachedSum.total_group_expense);
+          }
+
           const [ledgerData, summaryData] = await Promise.all([
             getDailyLedger(supabase, startDate || undefined, endDate || undefined),
             getGroupSummary(supabase),
@@ -79,7 +150,7 @@ export default function ReportsPage() {
     }
 
     fetchReportData();
-  }, [startDate, endDate]);
+  }, [contextRole, startDate, endDate]);
 
   // Calculations for filtered range
   const totalMeals = ledgerRows.reduce((acc, r) => acc + r.total_meals, 0);

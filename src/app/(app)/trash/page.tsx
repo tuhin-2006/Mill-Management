@@ -24,6 +24,8 @@ import {
   restoreTrashItem,
   permanentlyDeleteTrashItem,
   emptyTrash,
+  getCachedItem,
+  invalidateCache,
 } from "@/lib/services";
 import { TRASH_RETENTION_DAYS } from "@/lib/trash";
 import { useRealtimeSync } from "@/hooks/use-realtime-sync";
@@ -271,8 +273,12 @@ function TrashItemDetails({ item }: { item: TrashItem }) {
 }
 
 export default function TrashPage() {
-  const [items, setItems] = React.useState<TrashItem[]>([]);
-  const [isLoading, setIsLoading] = React.useState(true);
+  const [items, setItems] = React.useState<TrashItem[]>(() => {
+    return getCachedItem<TrashItem[]>("trash_items_all") || [];
+  });
+  const [isLoading, setIsLoading] = React.useState(() => {
+    return !getCachedItem<TrashItem[]>("trash_items_all");
+  });
   const [isRefreshing, setIsRefreshing] = React.useState(false);
 
   const [activeSection, setActiveSection] = React.useState<TrashSectionFilter>("all");
@@ -328,6 +334,7 @@ export default function TrashPage() {
 
   const handleRefresh = () => {
     setIsRefreshing(true);
+    invalidateCache("trash");
     void loadTrash();
   };
 

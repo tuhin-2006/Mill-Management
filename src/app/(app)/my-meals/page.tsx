@@ -17,6 +17,7 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import { getCurrentUserProfile, getPeriodLedgerReport, getCachedItem } from "@/lib/services";
 import { useRealtimeSync } from "@/hooks/use-realtime-sync";
+import { useRealtime } from "@/lib/realtime/realtime-provider";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardHeader, CardTitle, CardContent, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -39,9 +40,7 @@ import { toast } from "sonner";
 
 export default function MyMealsPage() {
   const router = useRouter();
-  const [report, setReport] = React.useState<PeriodLedgerReport | null>(null);
-  const [isLoading, setIsLoading] = React.useState(true);
-  const [memberId, setMemberId] = React.useState<string | null>(null);
+  const { memberId: contextMemberId, userRole: contextRole } = useRealtime();
   const [paymentSearch, setPaymentSearch] = React.useState("");
   const [paymentViewMode, setPaymentViewMode] = React.useState<"grouped" | "individual">("grouped");
 
@@ -50,8 +49,24 @@ export default function MyMealsPage() {
   const [startDate, setStartDate] = React.useState(defaultRange.startDate);
   const [endDate, setEndDate] = React.useState(defaultRange.endDate);
 
-  // Initial user check
+  const [fallbackMemberId, setFallbackMemberId] = React.useState<string | null>(null);
+  const memberId = contextMemberId || fallbackMemberId;
+  const [report, setReport] = React.useState<PeriodLedgerReport | null>(() => {
+    if (!memberId) return null;
+    const initialKey = `period_ledger_${defaultRange.startDate || "all"}_${defaultRange.endDate || "all"}_${memberId}`;
+    return getCachedItem<PeriodLedgerReport>(initialKey);
+  });
+  const [isLoading, setIsLoading] = React.useState(!report);
+
+  // Instant member resolution from context, with profile fallback
   React.useEffect(() => {
+    if (contextRole && contextRole !== "member") {
+      router.replace("/");
+      return;
+    }
+    if (contextMemberId) {
+      return;
+    }
     async function initUser() {
       const supabase = createClient();
       const profile = await getCurrentUserProfile(supabase);
@@ -59,19 +74,20 @@ export default function MyMealsPage() {
         router.replace("/");
         return;
       }
-      setMemberId(profile.member_id);
+      setFallbackMemberId(profile.member_id);
     }
     void initUser();
-  }, [router]);
+  }, [contextMemberId, contextRole, router]);
 
   const loadData = React.useCallback(async (showLoading = true) => {
     if (!memberId) return;
     try {
       if (showLoading) {
-        const cacheKey = `period_ledger:${startDate || "all"}:${endDate || "all"}:${memberId}`;
+        const cacheKey = `period_ledger_${startDate || "all"}_${endDate || "all"}_${memberId}`;
         const cached = getCachedItem<PeriodLedgerReport>(cacheKey);
         if (cached) {
           setReport(cached);
+          setIsLoading(false);
         } else {
           setIsLoading(true);
         }

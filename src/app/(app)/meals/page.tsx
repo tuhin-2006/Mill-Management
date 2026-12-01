@@ -44,27 +44,95 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 
+function buildInitialMealSelections(
+  targetDate: string,
+  memberList: Member[],
+  mealsList: MealEntry[]
+): {
+  selections: Record<string, { lunch: number; dinner: number }>;
+  foundAny: boolean;
+} {
+  const isFri = isFridayDate(targetDate);
+  const initialMap: Record<string, { lunch: number; dinner: number }> = {};
+
+  for (const m of memberList) {
+    initialMap[m.id] = { lunch: 0, dinner: 0 };
+  }
+
+  let foundAny = false;
+  for (const entry of mealsList) {
+    if (!initialMap[entry.member_id]) {
+      initialMap[entry.member_id] = { lunch: 0, dinner: 0 };
+    }
+    if (entry.session === "lunch") {
+      initialMap[entry.member_id].lunch = entry.quantity;
+      if (entry.quantity > 0) foundAny = true;
+    }
+    if (entry.session === "dinner") {
+      initialMap[entry.member_id].dinner = isFri ? 0 : entry.quantity;
+      if (entry.quantity > 0 && !isFri) foundAny = true;
+    }
+  }
+
+  return { selections: initialMap, foundAny };
+}
+
+function getCachedMealsForDate(targetDate: string): MealEntry[] | null {
+  const direct = getCachedItem<MealEntry[]>(`meals_date_${targetDate}`);
+  if (direct) return direct;
+  const rawAll = getCachedItem<MealEntry[]>("meal_entries_raw");
+  if (rawAll) return rawAll.filter((m) => m.meal_date === targetDate);
+  return null;
+}
+
+function computeInitialMealHydration(targetDate: string): {
+  ready: boolean;
+  selections: Record<string, { lunch: number; dinner: number }>;
+  foundAny: boolean;
+} {
+  const cachedMembers = getCachedItem<Member[]>("members");
+  const cachedMeals = getCachedMealsForDate(targetDate);
+  if (cachedMembers && cachedMembers.length > 0 && cachedMeals !== null) {
+    const built = buildInitialMealSelections(targetDate, cachedMembers, cachedMeals);
+    return {
+      ready: true,
+      selections: built.selections,
+      foundAny: built.foundAny,
+    };
+  }
+  return {
+    ready: false,
+    selections: {},
+    foundAny: false,
+  };
+}
+
 export default function DailyMealEntryPage() {
   const { broadcastGroupSync } = useRealtime();
-  const [selectedDate, setSelectedDate] = React.useState<string>(getTodayInDhaka());
+  const [initialDate] = React.useState<string>(() => getTodayInDhaka());
+  const [selectedDate, setSelectedDate] = React.useState<string>(initialDate);
   const [members, setMembers] = React.useState<Member[]>(() => {
     return getCachedItem<Member[]>("members") || [];
   });
   const [settings, setSettings] = React.useState<Settings>(() => {
     return getCachedItem<Settings>("settings") || DEFAULT_SETTINGS;
   });
-  const [isLoading, setIsLoading] = React.useState(!members.length);
+  const [initialHydration] = React.useState(() =>
+    computeInitialMealHydration(initialDate)
+  );
+
+  const [isLoading, setIsLoading] = React.useState(!initialHydration.ready);
   const [isSaving, setIsSaving] = React.useState(false);
-  const [hasExistingRecord, setHasExistingRecord] = React.useState(false);
+  const [hasExistingRecord, setHasExistingRecord] = React.useState(initialHydration.foundAny);
   const [isEditingExisting, setIsEditingExisting] = React.useState(false);
 
   // Meal selections: member_id -> { lunch: 0 | 1 | 2..., dinner: 0 | 1 | 2... }
   const [mealSelections, setMealSelections] = React.useState<
     Record<string, { lunch: number; dinner: number }>
-  >({});
+  >(() => initialHydration.selections);
   const [savedSelections, setSavedSelections] = React.useState<
     Record<string, { lunch: number; dinner: number }>
-  >({});
+  >(() => initialHydration.selections);
 
   // Safety & UX states
   const [isConfirmOpen, setIsConfirmOpen] = React.useState(false);
@@ -88,34 +156,31 @@ export default function DailyMealEntryPage() {
     async (targetDate: string, currentMembers: Member[]) => {
       if (currentMembers.length === 0) return;
 
+      // Apply synchronous cache if available before network check
+      const cachedMeals = getCachedMealsForDate(targetDate);
+      if (cachedMeals !== null) {
+        const { selections, foundAny } = buildInitialMealSelections(
+          targetDate,
+          currentMembers,
+          cachedMeals
+        );
+        setMealSelections(selections);
+        setSavedSelections(selections);
+        setHasExistingRecord(foundAny);
+        setIsEditingExisting(false);
+      }
+
       try {
         const supabase = createClient();
         const existingMeals: MealEntry[] = await getMealsForDate(supabase, targetDate);
+        const { selections, foundAny } = buildInitialMealSelections(
+          targetDate,
+          currentMembers,
+          existingMeals
+        );
 
-        const isFri = isFridayDate(targetDate);
-        const initialMap: Record<string, { lunch: number; dinner: number }> = {};
-
-        for (const m of currentMembers) {
-          initialMap[m.id] = { lunch: 0, dinner: 0 };
-        }
-
-        let foundAny = false;
-        for (const entry of existingMeals) {
-          if (!initialMap[entry.member_id]) {
-            initialMap[entry.member_id] = { lunch: 0, dinner: 0 };
-          }
-          if (entry.session === "lunch") {
-            initialMap[entry.member_id].lunch = entry.quantity;
-            if (entry.quantity > 0) foundAny = true;
-          }
-          if (entry.session === "dinner") {
-            initialMap[entry.member_id].dinner = isFri ? 0 : entry.quantity;
-            if (entry.quantity > 0 && !isFri) foundAny = true;
-          }
-        }
-
-        setMealSelections(initialMap);
-        setSavedSelections(initialMap);
+        setMealSelections(selections);
+        setSavedSelections(selections);
         setHasExistingRecord(foundAny);
         setIsEditingExisting(false);
       } catch (err: unknown) {
@@ -143,29 +208,14 @@ export default function DailyMealEntryPage() {
         setMembers(membersData);
         setSettings(settingsData);
 
-        const isFri = isFridayDate(targetDate);
-        const initialMap: Record<string, { lunch: number; dinner: number }> = {};
-        for (const m of membersData) {
-          initialMap[m.id] = { lunch: 0, dinner: 0 };
-        }
+        const { selections, foundAny } = buildInitialMealSelections(
+          targetDate,
+          membersData,
+          existingMeals
+        );
 
-        let foundAny = false;
-        for (const entry of existingMeals) {
-          if (!initialMap[entry.member_id]) {
-            initialMap[entry.member_id] = { lunch: 0, dinner: 0 };
-          }
-          if (entry.session === "lunch") {
-            initialMap[entry.member_id].lunch = entry.quantity;
-            if (entry.quantity > 0) foundAny = true;
-          }
-          if (entry.session === "dinner") {
-            initialMap[entry.member_id].dinner = isFri ? 0 : entry.quantity;
-            if (entry.quantity > 0 && !isFri) foundAny = true;
-          }
-        }
-
-        setMealSelections(initialMap);
-        setSavedSelections(initialMap);
+        setMealSelections(selections);
+        setSavedSelections(selections);
         setHasExistingRecord(foundAny);
         setIsEditingExisting(false);
       } catch (err: unknown) {

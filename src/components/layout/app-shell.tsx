@@ -23,7 +23,7 @@ import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { RealtimeProvider, useRealtime } from "@/lib/realtime/realtime-provider";
 import { Button } from "@/components/ui/button";
 import { createClient } from "@/lib/supabase/client";
-import { invalidateCache } from "@/lib/services";
+import { invalidateCache, warmClientDataForRole, warmRouteData } from "@/lib/services";
 import { useInactivityLogout } from "@/hooks/use-inactivity-logout";
 import { UserRole } from "@/types";
 import { cn } from "@/lib/utils";
@@ -95,6 +95,7 @@ export function AppShell({
         userRole={userRole}
         userEmail={userEmail}
         memberName={memberName}
+        memberId={memberId}
       >
         {children}
       </AppShellInner>
@@ -107,7 +108,8 @@ function AppShellInner({
   userRole = "admin",
   userEmail,
   memberName,
-}: Omit<AppShellProps, "memberId">) {
+  memberId,
+}: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = React.useState(false);
@@ -117,6 +119,32 @@ function AppShellInner({
   const navItems: NavItem[] = React.useMemo(() => {
     return getNavigationForRole(userRole);
   }, [userRole]);
+
+  // Pre-warm all permitted Next.js routes and data cache once idle after mount
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+
+    const timer = window.setTimeout(() => {
+      for (const item of navItems) {
+        router.prefetch(item.href);
+      }
+      const supabase = createClient();
+      warmClientDataForRole(supabase, userRole, memberId);
+    }, 120);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [navItems, router, userRole, memberId]);
+
+  const handleNavIntent = React.useCallback(
+    (href: string) => {
+      router.prefetch(href);
+      const supabase = createClient();
+      warmRouteData(supabase, href, userRole, memberId);
+    },
+    [router, userRole, memberId]
+  );
 
   // Automatic logout on inactivity (15 mins with 1 min advance alert)
   useInactivityLogout();
@@ -219,6 +247,9 @@ function AppShellInner({
         <div className="h-16 flex items-center justify-between px-4 border-b border-border">
           <Link
             href="/"
+            prefetch={true}
+            onMouseEnter={() => handleNavIntent("/")}
+            onTouchStart={() => handleNavIntent("/")}
             className={cn(
               "flex items-center gap-2.5 overflow-hidden transition-all",
               isCollapsed ? "justify-center w-full" : "justify-start"
@@ -249,6 +280,10 @@ function AppShellInner({
               <Link
                 key={item.href}
                 href={item.href}
+                prefetch={true}
+                onMouseEnter={() => handleNavIntent(item.href)}
+                onFocus={() => handleNavIntent(item.href)}
+                onTouchStart={() => handleNavIntent(item.href)}
                 title={isCollapsed ? item.label : undefined}
                 className={cn(
                   "flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-lg transition-colors group",
@@ -374,6 +409,9 @@ function AppShellInner({
                   <Link
                     key={item.href}
                     href={item.href}
+                    prefetch={true}
+                    onMouseEnter={() => handleNavIntent(item.href)}
+                    onTouchStart={() => handleNavIntent(item.href)}
                     onClick={() => setMobileOpen(false)}
                     className={cn(
                       "flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors",
@@ -414,6 +452,8 @@ function AppShellInner({
       <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-card/95 backdrop-blur-md border-t border-border flex items-center justify-around h-15 px-2 safe-bottom">
         <Link
           href="/"
+          prefetch={true}
+          onTouchStart={() => handleNavIntent("/")}
           className={cn(
             "flex flex-col items-center justify-center flex-1 py-1 text-[10px] font-medium transition-colors",
             pathname === "/"
@@ -429,6 +469,8 @@ function AppShellInner({
           <>
             <Link
               href="/meals"
+              prefetch={true}
+              onTouchStart={() => handleNavIntent("/meals")}
               className={cn(
                 "flex flex-col items-center justify-center flex-1 py-1 text-[10px] font-medium transition-colors",
                 pathname === "/meals" ? "text-primary font-bold" : "text-muted-foreground hover:text-foreground"
@@ -440,6 +482,8 @@ function AppShellInner({
 
             <Link
               href="/deposits"
+              prefetch={true}
+              onTouchStart={() => handleNavIntent("/deposits")}
               className={cn(
                 "flex flex-col items-center justify-center flex-1 py-1 text-[10px] font-medium transition-colors",
                 pathname === "/deposits" ? "text-primary font-bold" : "text-muted-foreground hover:text-foreground"
@@ -451,6 +495,8 @@ function AppShellInner({
 
             <Link
               href="/members"
+              prefetch={true}
+              onTouchStart={() => handleNavIntent("/members")}
               className={cn(
                 "flex flex-col items-center justify-center flex-1 py-1 text-[10px] font-medium transition-colors",
                 pathname === "/members" ? "text-primary font-bold" : "text-muted-foreground hover:text-foreground"
@@ -466,6 +512,8 @@ function AppShellInner({
           <>
             <Link
               href="/my-meals"
+              prefetch={true}
+              onTouchStart={() => handleNavIntent("/my-meals")}
               className={cn(
                 "flex flex-col items-center justify-center flex-1 py-1 text-[10px] font-medium transition-colors",
                 pathname === "/my-meals" ? "text-primary font-bold" : "text-muted-foreground hover:text-foreground"
@@ -477,6 +525,8 @@ function AppShellInner({
 
             <Link
               href="/my-deposits"
+              prefetch={true}
+              onTouchStart={() => handleNavIntent("/my-deposits")}
               className={cn(
                 "flex flex-col items-center justify-center flex-1 py-1 text-[10px] font-medium transition-colors",
                 pathname === "/my-deposits" ? "text-primary font-bold" : "text-muted-foreground hover:text-foreground"
@@ -488,6 +538,8 @@ function AppShellInner({
 
             <Link
               href="/my-statement"
+              prefetch={true}
+              onTouchStart={() => handleNavIntent("/my-statement")}
               className={cn(
                 "flex flex-col items-center justify-center flex-1 py-1 text-[10px] font-medium transition-colors",
                 pathname === "/my-statement" ? "text-primary font-bold" : "text-muted-foreground hover:text-foreground"
@@ -503,6 +555,8 @@ function AppShellInner({
           <>
             <Link
               href="/"
+              prefetch={true}
+              onTouchStart={() => handleNavIntent("/")}
               className={cn(
                 "flex flex-col items-center justify-center flex-1 py-1 text-[10px] font-medium transition-colors",
                 pathname === "/" ? "text-primary font-bold" : "text-muted-foreground hover:text-foreground"
@@ -514,6 +568,8 @@ function AppShellInner({
 
             <Link
               href="/reports"
+              prefetch={true}
+              onTouchStart={() => handleNavIntent("/reports")}
               className={cn(
                 "flex flex-col items-center justify-center flex-1 py-1 text-[10px] font-medium transition-colors",
                 pathname === "/reports" ? "text-primary font-bold" : "text-muted-foreground hover:text-foreground"

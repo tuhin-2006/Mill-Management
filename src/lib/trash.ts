@@ -19,6 +19,8 @@ export const TRASH_BUCKET_NAME = "trash-backup";
 const TRASH_STORAGE_PREFIX = "items";
 
 let bucketEnsured = false;
+let sqlTableCache: { available: boolean; checkedAt: number } | null = null;
+const SQL_TABLE_CHECK_TTL_MS = 60_000;
 
 export interface NewTrashRecord {
   category: TrashCategory;
@@ -44,8 +46,13 @@ export function isMissingTrashTableError(
 }
 
 async function isSqlTrashTableAvailable(supabase: SupabaseClient): Promise<boolean> {
+  if (sqlTableCache && Date.now() - sqlTableCache.checkedAt < SQL_TABLE_CHECK_TTL_MS) {
+    return sqlTableCache.available;
+  }
   const { error } = await supabase.from("trash_items").select("id").limit(1);
-  return !error;
+  const available = !error;
+  sqlTableCache = { available, checkedAt: Date.now() };
+  return available;
 }
 
 async function ensureTrashBucket(supabase: SupabaseClient): Promise<void> {

@@ -19,7 +19,13 @@ import {
   Calendar,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import { getDashboardData } from "@/lib/services";
+import {
+  getDashboardData,
+  getCachedItem,
+  setToCache,
+  syncSsrDashboardCache,
+  type DashboardData,
+} from "@/lib/services";
 import { formatBDT, formatFullDate, formatDate } from "@/lib/date";
 import { Deposit, MealEntry, GroupSummary } from "@/types";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
@@ -61,6 +67,7 @@ interface AdminDashboardProps {
   initialRecentDeposits: Deposit[];
   initialTodayMeals: MealEntry[];
   isTableMissing?: boolean;
+  ssrNonce?: string;
 }
 
 export function AdminDashboard({
@@ -68,10 +75,18 @@ export function AdminDashboard({
   initialRecentDeposits,
   initialTodayMeals,
   isTableMissing = false,
+  ssrNonce,
 }: AdminDashboardProps) {
-  const [summary, setSummary] = React.useState<GroupSummary>(initialSummary);
-  const [recentDeposits, setRecentDeposits] = React.useState<Deposit[]>(initialRecentDeposits);
-  const [todayMeals, setTodayMeals] = React.useState<MealEntry[]>(initialTodayMeals);
+  const cachedDash = React.useMemo(() => getCachedItem<DashboardData>("dashboard_data"), []);
+  const [summary, setSummary] = React.useState<GroupSummary>(
+    () => cachedDash?.summary || initialSummary
+  );
+  const [recentDeposits, setRecentDeposits] = React.useState<Deposit[]>(
+    () => cachedDash?.recentDeposits || initialRecentDeposits
+  );
+  const [todayMeals, setTodayMeals] = React.useState<MealEntry[]>(
+    () => cachedDash?.todayMeals || initialTodayMeals
+  );
 
   const refreshData = React.useCallback(async () => {
     try {
@@ -84,6 +99,24 @@ export function AdminDashboard({
       console.error("Failed to auto-refresh admin dashboard:", err);
     }
   }, []);
+
+  React.useEffect(() => {
+    syncSsrDashboardCache(
+      ssrNonce,
+      "dashboard_data",
+      () => {
+        setToCache("dashboard_data", {
+          summary: initialSummary,
+          todayMeals: initialTodayMeals,
+          recentDeposits: initialRecentDeposits,
+        });
+        setToCache("group_summary", initialSummary);
+      },
+      () => {
+        void refreshData();
+      }
+    );
+  }, [ssrNonce, initialSummary, initialTodayMeals, initialRecentDeposits, refreshData]);
 
   // Real-time synchronization for manager dashboard
   useRealtimeSync(["meals", "deposits", "members", "settings", "all"], () => {
@@ -128,19 +161,19 @@ export function AdminDashboard({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
-            <Link href="/meals">
+            <Link href="/meals" prefetch={true}>
               <Button size="sm" className="gap-2 shadow-xs text-xs sm:text-sm h-9">
                 <PlusCircle className="h-4 w-4" />
                 <span>Record Meal</span>
               </Button>
             </Link>
-            <Link href="/deposits">
+            <Link href="/deposits" prefetch={true}>
               <Button size="sm" variant="outline" className="gap-2 shadow-xs text-xs sm:text-sm h-9">
                 <Wallet className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                 <span>Add Deposit</span>
               </Button>
             </Link>
-            <Link href="/ledger">
+            <Link href="/ledger" prefetch={true}>
               <Button size="sm" variant="ghost" className="gap-2 text-xs sm:text-sm h-9">
                 <FileText className="h-4 w-4" />
                 <span className="hidden sm:inline">Total Ledger</span>
@@ -284,6 +317,7 @@ export function AdminDashboard({
               <span>Managed members</span>
               <Link
                 href="/members"
+                prefetch={true}
                 className="text-primary hover:underline font-medium inline-flex items-center gap-1"
               >
                 Manage <ArrowRight className="h-2.5 w-2.5" />
@@ -305,7 +339,7 @@ export function AdminDashboard({
             </p>
           </div>
           <div className="flex items-center gap-2 self-start sm:self-auto">
-            <Link href="/ledger">
+            <Link href="/ledger" prefetch={true}>
               <Button variant="outline" size="sm" className="h-8 text-xs gap-1.5">
                 <span>View Full Ledger</span>
                 <ArrowRight className="h-3 w-3" />
@@ -333,7 +367,7 @@ export function AdminDashboard({
                 {todayMeals.reduce((acc, m) => acc + m.quantity, 0)} meals recorded)
               </p>
             </div>
-            <Link href="/meals">
+            <Link href="/meals" prefetch={true}>
               <Button variant="ghost" size="sm" className="h-8 text-xs gap-1">
                 <span>Edit Today</span>
                 <ArrowRight className="h-3 w-3" />
@@ -349,7 +383,7 @@ export function AdminDashboard({
                 <p className="text-xs text-muted-foreground">
                   No meals have been recorded yet for today.
                 </p>
-                <Link href="/meals">
+                <Link href="/meals" prefetch={true}>
                   <Button variant="outline" size="sm" className="h-8 text-xs">
                     Record Meals Now
                   </Button>
@@ -408,7 +442,7 @@ export function AdminDashboard({
                 Latest funds received into mess treasury
               </p>
             </div>
-            <Link href="/deposits">
+            <Link href="/deposits" prefetch={true}>
               <Button variant="ghost" size="sm" className="h-8 text-xs gap-1">
                 <span>View All</span>
                 <ArrowRight className="h-3 w-3" />
@@ -424,7 +458,7 @@ export function AdminDashboard({
                 <p className="text-xs text-muted-foreground">
                   No deposit transactions recorded yet.
                 </p>
-                <Link href="/deposits">
+                <Link href="/deposits" prefetch={true}>
                   <Button variant="outline" size="sm" className="h-8 text-xs">
                     Add First Deposit
                   </Button>
