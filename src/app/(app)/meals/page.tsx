@@ -71,6 +71,7 @@ export default function DailyMealEntryPage() {
 
   const weekday = getWeekdayName(selectedDate);
   const isFriday = isFridayDate(selectedDate);
+  const isToday = selectedDate === getTodayInDhaka();
 
   // Check if there are unsaved changes
   const isDirty = React.useMemo(() => {
@@ -311,12 +312,17 @@ export default function DailyMealEntryPage() {
 
       await saveDailyMeals(supabase, selectedDate, payload, effectiveMealPrice);
 
-      setSavedSelections(mealSelections);
+      const snapshot = Object.fromEntries(
+        Object.entries(mealSelections).map(([id, val]) => [id, { ...val }])
+      );
+      setSavedSelections(snapshot);
       setHasExistingRecord(true);
       setIsConfirmOpen(false);
       broadcastGroupSync();
       toast.success(
-        `Daily meals for ${formatDate(selectedDate)} saved successfully! (${totalDailyMeals} meals, ${formatBDT(totalDailyCost)})`
+        isToday
+          ? `Today's meal entered successfully! (${totalDailyMeals} meals, ${formatBDT(totalDailyCost)})`
+          : `Daily meals for ${formatDate(selectedDate)} saved successfully! (${totalDailyMeals} meals, ${formatBDT(totalDailyCost)})`
       );
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Failed to save daily meals.";
@@ -326,9 +332,9 @@ export default function DailyMealEntryPage() {
     }
   };
 
-  // Delete daily meals
+  // Delete daily meals (moves to 10-day Trash)
   const handleDelete = async () => {
-    if (!confirm(`Are you sure you want to delete all meal records for ${formatDate(selectedDate)}?`)) {
+    if (!confirm(`Move all meal records for ${formatDate(selectedDate)} to Trash? (Backed up for 10 days)`)) {
       return;
     }
 
@@ -337,13 +343,18 @@ export default function DailyMealEntryPage() {
       const supabase = createClient();
       await deleteDailyMeals(supabase, selectedDate);
 
-      // Reset local state
-      executeReset();
+      // Reset local and saved state cleanly
+      const resetMap: Record<string, { lunch: number; dinner: number }> = {};
+      for (const m of members) {
+        resetMap[m.id] = { lunch: 0, dinner: 0 };
+      }
+      setMealSelections(resetMap);
+      setSavedSelections(resetMap);
       setHasExistingRecord(false);
       broadcastGroupSync();
-      toast.success(`Meal records for ${formatDate(selectedDate)} deleted.`);
+      toast.success(`Meal records for ${formatDate(selectedDate)} moved to Trash (10-day backup).`);
     } catch (err: unknown) {
-      toast.error("Failed to delete meals: " + (err instanceof Error ? err.message : ""));
+      toast.error("Failed to move meals to Trash: " + (err instanceof Error ? err.message : ""));
     } finally {
       setIsSaving(false);
     }
@@ -388,11 +399,21 @@ export default function DailyMealEntryPage() {
               </div>
             </div>
 
-            {/* Existing Record Indicator */}
+            {/* Entry Status Indicator */}
             <div className="flex items-center gap-2 self-start sm:self-center">
-              {hasExistingRecord ? (
+              {hasExistingRecord && !isDirty ? (
+                <Badge
+                  variant="success"
+                  className="border border-emerald-500/30 text-xs px-3 py-1 gap-1.5 font-bold"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                  <span>
+                    {isToday ? "Today's Meal Entered Successfully" : "Meals Entered Successfully"}
+                  </span>
+                </Badge>
+              ) : hasExistingRecord && isDirty ? (
                 <Badge variant="outline" className="border-amber-500/30 text-amber-700 dark:text-amber-400 text-xs px-2.5 py-1">
-                  Existing Record Loaded
+                  Editing Saved Record
                 </Badge>
               ) : (
                 <Badge variant="outline" className="text-muted-foreground text-xs px-2.5 py-1">
@@ -403,6 +424,35 @@ export default function DailyMealEntryPage() {
           </div>
         </CardContent>
       </Card>
+
+      {/* Entered Successfully Confirmation Banner */}
+      {hasExistingRecord && !isDirty && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl bg-emerald-500/10 border-2 border-emerald-500/35 text-emerald-900 dark:text-emerald-200 shadow-xs animate-in fade-in slide-in-from-top-1">
+          <div className="flex items-start sm:items-center gap-3">
+            <div className="p-2 rounded-full bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 shrink-0">
+              <CheckCircle2 className="h-5 w-5" />
+            </div>
+            <div>
+              <p className="text-sm font-bold text-emerald-800 dark:text-emerald-300">
+                {isToday
+                  ? "Today's Meal Entered Successfully"
+                  : `Meals for ${formatDate(selectedDate)} Entered Successfully`}
+              </p>
+              <p className="text-xs text-emerald-700/90 dark:text-emerald-300/80 mt-0.5">
+                {isToday
+                  ? "আজকের মিল এন্ট্রি সফলভাবে সম্পন্ন হয়েছে"
+                  : `${formatDate(selectedDate)} তারিখের মিল এন্ট্রি সফলভাবে সংরক্ষিত রয়েছে`}{" "}
+                &bull; <strong>{totalDailyMeals} meals</strong> ({totalLunch} Lunch,{" "}
+                {isFriday ? 0 : totalDinner} Dinner) &bull;{" "}
+                <strong>{formatBDT(totalDailyCost)}</strong>
+              </p>
+            </div>
+          </div>
+          <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/15 border border-emerald-500/25 px-3 py-1 rounded-full self-start sm:self-center shrink-0">
+            Update anytime below
+          </span>
+        </div>
+      )}
 
       {/* Unsaved Changes Banner */}
       {isDirty && (

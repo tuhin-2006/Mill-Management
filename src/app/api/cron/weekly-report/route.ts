@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { executeWeeklyReportDispatch, getWeeklyPeriod } from "@/lib/report-dispatcher";
+import { purgeExpiredTrashItems } from "@/lib/trash";
 
 const REPORT_SHARED_SECRET =
   process.env.REPORT_SHARED_SECRET || "mill_sec_9e21a4f08c3d7b6a12e5f804";
@@ -28,6 +29,9 @@ async function handleCron(req: Request) {
 
     const supabase = createAdminClient();
 
+    // Always purge Trash items past their 10-day retention window
+    const purgedTrashCount = await purgeExpiredTrashItems(supabase);
+
     // 1. Fetch scheduling settings
     const { data: settings, error: settingsError } = await supabase
       .from("settings")
@@ -48,6 +52,7 @@ async function handleCron(req: Request) {
         status: "paused",
         message: "Automatic weekly email reporting is paused in Admin Settings (Safety Lock Active).",
         auto_email_enabled: false,
+        purgedTrashCount,
       });
     }
 
@@ -62,13 +67,13 @@ async function handleCron(req: Request) {
       hour: "2-digit",
       minute: "2-digit",
       second: "2-digit",
-      hour12: false,
+      hourCycle: "h23",
     });
     const parts = dtf.formatToParts(now);
     const getPart = (type: string) => parts.find((p) => p.type === type)?.value || "";
 
     const currentDayName = getPart("weekday"); // "Saturday", "Friday", etc.
-    const currentHour = parseInt(getPart("hour"), 10) || 0;
+    const currentHour = (parseInt(getPart("hour"), 10) || 0) % 24;
     const currentMinute = parseInt(getPart("minute"), 10) || 0;
     const currentYear = parseInt(getPart("year"), 10) || now.getUTCFullYear();
     const currentMonth = parseInt(getPart("month"), 10) || now.getUTCMonth() + 1;

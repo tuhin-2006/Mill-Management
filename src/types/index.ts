@@ -328,5 +328,53 @@ export interface MemberPersonalStatement {
   }>;
 }
 
+export type TrashCategory = "email" | "payment" | "meal" | "member" | "other";
+
+export interface TrashEmailPayload {
+  log: Omit<EmailLog, "member">;
+  member_name?: string | null;
+}
+
+export interface TrashPaymentPayload {
+  deposit: Omit<Deposit, "member">;
+  member_name?: string | null;
+}
+
+export interface TrashMealPayload {
+  meal_date: string;
+  total_meals: number;
+  lunch_count: number;
+  dinner_count: number;
+  total_cost: number;
+  member_breakdown: Array<{
+    member_id: string;
+    member_name: string;
+    lunch: number;
+    dinner: number;
+    total_meals: number;
+    cost: number;
+  }>;
+  entries: Array<Omit<MealEntry, "member">>;
+}
+
+export interface TrashMemberPayload {
+  member: Member;
+  meal_entries: Array<Omit<MealEntry, "member">>;
+  deposits: Array<Omit<Deposit, "member">>;
+  adjustments: Array<Omit<Adjustment, "member">>;
+}
+
+export interface TrashItem {
+  id: string;
+  category: TrashCategory;
+  source_table: string;
+  source_id: string;
+  title: string;
+  subtitle?: string | null;
+  payload: Record<string, unknown>;
+  deleted_by?: string | null;
+  deleted_at: string;
+  expires_at: string;
+}
 
 

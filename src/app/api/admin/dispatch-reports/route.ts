@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
 import { createClient as createServerClient } from "@/lib/supabase/server";
-import { getCurrentUserProfile, updateSettings } from "@/lib/services";
+import {
+  getCurrentUserProfile,
+  updateSettings,
+  deleteEmailLog,
+  clearEmailLogs,
+} from "@/lib/services";
 import {
   renderMemberStatementHtml,
   renderMemberStatementText,
@@ -534,50 +539,35 @@ export async function POST(req: Request) {
       });
     }
 
-    // Action E: Delete single audit log
+    // Action E: Delete single audit log (moves to 10-day Trash)
     if (action === "delete_single_log") {
       if (!logId) {
         return NextResponse.json({ error: "Missing required parameter 'logId'." }, { status: 400 });
       }
 
-      const { error } = await supabase.from("email_logs").delete().eq("id", logId);
-      if (error) {
-        throw new Error(error.message);
-      }
+      await deleteEmailLog(supabase, logId, callerProfile.id);
 
       return NextResponse.json({
         success: true,
-        message: "Log entry deleted successfully.",
+        message: "Log entry moved to Trash (10-day backup).",
       });
     }
 
-    // Action F: Clear audit logs (all, failed_or_skipped, or older_than_30_days)
+    // Action F: Clear audit logs (moves matching logs to 10-day Trash)
     if (action === "clear_email_logs") {
-      let query = supabase.from("email_logs").delete();
-
-      if (clearMode === "failed_or_skipped") {
-        query = query.in("status", ["failed", "skipped_duplicate"]);
-      } else if (clearMode === "older_than_30_days") {
-        const thirtyDaysAgo = new Date(Date.now() - 30 * 86400000).toISOString();
-        query = query.lt("created_at", thirtyDaysAgo);
-      } else {
-        // clear all rows
-        query = query.neq("id", "00000000-0000-0000-0000-000000000000");
-      }
-
-      const { error } = await query;
-      if (error) {
-        throw new Error(error.message);
-      }
+      const movedCount = await clearEmailLogs(supabase, clearMode, callerProfile.id);
 
       return NextResponse.json({
         success: true,
+        movedCount,
         message:
-          clearMode === "failed_or_skipped"
-            ? "Cleared failed and duplicate suppressed logs."
+          movedCount === 0
+            ? "No matching delivery logs found to move to Trash."
+            : clearMode === "failed_or_skipped"
+            ? `${movedCount} failed/skipped log(s) moved to Trash (10-day backup).`
             : clearMode === "older_than_30_days"
-            ? "Cleared logs older than 30 days."
-            : "All delivery audit logs cleared successfully.",
+            ? `${movedCount} log(s) older than 30 days moved to Trash (10-day backup).`
+            : `${movedCount} delivery log(s) moved to Trash (10-day backup).`,
       });
     }
 

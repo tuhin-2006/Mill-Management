@@ -189,9 +189,9 @@ export default function DepositsPage() {
     }
   };
 
-  // Delete deposit with optimistic removal
+  // Delete deposit with optimistic removal (moves to 10-day Trash)
   const handleDeleteDeposit = async (id: string, memberName: string, amt: number) => {
-    if (!confirm(`Are you sure you want to delete deposit of ${formatBDT(amt)} for ${memberName}?`)) {
+    if (!confirm(`Move deposit of ${formatBDT(amt)} for ${memberName} to Trash? (Backed up for 10 days)`)) {
       return;
     }
 
@@ -206,7 +206,7 @@ export default function DepositsPage() {
     try {
       const supabase = createClient();
       await deleteDeposit(supabase, id);
-      toast.success("Deposit transaction removed.");
+      toast.success("Payment moved to Trash (10-day backup).");
       broadcastGroupSync();
       void loadData();
     } catch (err: unknown) {
@@ -214,7 +214,7 @@ export default function DepositsPage() {
       setDeposits(previousDeposits);
       setTotalDeposits(previousTotal);
       setNetBalance(previousNet);
-      toast.error("Failed to delete deposit: " + (err instanceof Error ? err.message : ""));
+      toast.error("Failed to move payment to Trash: " + (err instanceof Error ? err.message : ""));
     }
   };
 

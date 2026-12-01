@@ -479,18 +479,18 @@ export default function MembersPage() {
     }
   };
 
-  // Delete Member Permanently
+  // Move Member to Trash (10-day backup)
   const handleDeleteMember = async () => {
     if (!memberToDelete) return;
     try {
       setIsDeleting(true);
       const supabase = createClient();
       await deleteMember(supabase, memberToDelete.id);
-      toast.success(`Member "${memberToDelete.name}" deleted successfully.`);
+      toast.success(`Member "${memberToDelete.name}" moved to Trash (10-day backup).`);
       setMemberToDelete(null);
       loadData();
     } catch (err: unknown) {
-      toast.error("Failed to delete member: " + (err instanceof Error ? err.message : ""));
+      toast.error("Failed to move member to Trash: " + (err instanceof Error ? err.message : ""));
     } finally {
       setIsDeleting(false);
     }
@@ -1784,13 +1784,13 @@ export default function MembersPage() {
             <CardHeader className="pb-3 border-b border-border">
               <CardTitle className="text-base font-bold text-destructive flex items-center gap-2">
                 <Trash2 className="h-4 w-4" />
-                <span>Delete Member Permanently</span>
+                <span>Move Member to Trash</span>
               </CardTitle>
             </CardHeader>
             <CardContent className="pt-4 space-y-4">
               <p className="text-sm text-foreground">
-                Are you sure you want to permanently delete <strong>{memberToDelete.name}</strong>?
-                All meals, attendance records, and deposits associated with this member will be permanently removed.
+                Are you sure you want to delete <strong>{memberToDelete.name}</strong>?
+                All meals, attendance records, and deposits associated with this member will be moved to <strong>Trash (Members section)</strong> and kept as a backup for <strong>10 days</strong> before automatic permanent deletion.
               </p>
               <div className="flex items-center justify-end gap-2 pt-2 border-t border-border">
                 <Button
@@ -1810,7 +1810,7 @@ export default function MembersPage() {
                   isLoading={isDeleting}
                   className="h-9 text-xs"
                 >
-                  Confirm Delete
+                  Move to Trash
                 </Button>
               </div>
             </CardContent>

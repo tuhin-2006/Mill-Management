@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { getSettings, updateSettings } from "@/lib/services";
+import { formatTime12Hour } from "@/lib/date";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -406,7 +407,7 @@ export default function SettingsPage() {
                     />
                     <span>
                       {autoEmailEnabled
-                        ? `ACTIVE — Dispatches every ${weeklyReportDay} at ${weeklyReportTime}`
+                        ? `ACTIVE — Dispatches every ${weeklyReportDay} at ${formatTime12Hour(weeklyReportTime)} (${weeklyReportTime})`
                         : "PAUSED — Safety lock active (No emails sent automatically)"}
                     </span>
                   </span>

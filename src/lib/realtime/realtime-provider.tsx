@@ -6,7 +6,7 @@ import { createClient } from "@/lib/supabase/client";
 import { clearCacheSilently, onCacheInvalidated } from "@/lib/services";
 import { UserRole } from "@/types";
 
-export type RealtimeEntity = "meals" | "deposits" | "members" | "settings" | "aggregate" | "all";
+export type RealtimeEntity = "meals" | "deposits" | "members" | "settings" | "aggregate" | "trash" | "all";
 export type RealtimeConnectionState = "connected" | "connecting" | "disconnected";
 
 interface RealtimeContextValue {
@@ -46,6 +46,7 @@ export function RealtimeProvider({
     if (!map.has("members")) map.set("members", new Set());
     if (!map.has("settings")) map.set("settings", new Set());
     if (!map.has("aggregate")) map.set("aggregate", new Set());
+    if (!map.has("trash")) map.set("trash", new Set());
     if (!map.has("all")) map.set("all", new Set());
   }, []);
 
@@ -79,6 +80,8 @@ export function RealtimeProvider({
         clearCacheSilently("settings");
       } else if (entity === "aggregate") {
         clearCacheSilently("group_aggregate");
+      } else if (entity === "trash") {
+        clearCacheSilently("trash");
       } else if (entity === "all") {
         clearCacheSilently();
       }
@@ -168,6 +171,8 @@ export function RealtimeProvider({
         notifyEntity("settings");
       } else if (prefix.startsWith("group_aggregate")) {
         notifyEntity("aggregate");
+      } else if (prefix.startsWith("trash")) {
+        notifyEntity("trash");
       }
     });
   }, [notifyEntity]);
@@ -232,6 +237,13 @@ export function RealtimeProvider({
             { event: "UPDATE", schema: "public", table: "settings" },
             () => {
               notifyEntity("settings");
+            }
+          )
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "trash_items" },
+            () => {
+              notifyEntity("trash");
             }
           )
           .subscribe((status: string) => {

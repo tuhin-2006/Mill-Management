@@ -20,16 +20,26 @@ import {
   Check,
   X,
   Trash2,
+  Edit2,
+  Save,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { getMembers, getSettings, updateSettings, getEmailLogs } from "@/lib/services";
+import { useRealtimeSync } from "@/hooks/use-realtime-sync";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardHeader, CardTitle, CardContent, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { formatDate, getPresetDateRange, DatePreset } from "@/lib/date";
+import {
+  formatDate,
+  getPresetDateRange,
+  DatePreset,
+  formatBanglaTime,
+  formatTime12Hour,
+  getBanglaWeekdayName,
+} from "@/lib/date";
 import { Member, Settings, EmailLog } from "@/types";
 import { toast } from "sonner";
 
@@ -40,8 +50,12 @@ export default function EmailReportsPage() {
   const [isLoading, setIsLoading] = React.useState(true);
   const [isRefreshing, setIsRefreshing] = React.useState(false);
 
-  // Toggle state
+  // Toggle & inline schedule editor states
   const [isToggling, setIsToggling] = React.useState(false);
+  const [isEditingSchedule, setIsEditingSchedule] = React.useState(false);
+  const [scheduleDayInput, setScheduleDayInput] = React.useState("Friday");
+  const [scheduleTimeInput, setScheduleTimeInput] = React.useState("20:00");
+  const [isSavingSchedule, setIsSavingSchedule] = React.useState(false);
 
   // Manual trigger states
   const [isDispatching, setIsDispatching] = React.useState(false);
@@ -151,7 +165,7 @@ export default function EmailReportsPage() {
   const [isClearingLogs, setIsClearingLogs] = React.useState(false);
 
   const handleDeleteSingleLog = async (logId: string) => {
-    if (!confirm("Are you sure you want to delete this log entry?")) return;
+    if (!confirm("Move this email log entry to Trash? (Backed up for 10 days)")) return;
 
     try {
       setIsDeletingLogId(logId);
@@ -166,11 +180,11 @@ export default function EmailReportsPage() {
 
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || "Failed to delete log");
+        throw new Error(data.error || "Failed to move log to Trash");
       }
 
       setLogs((prev) => prev.filter((l) => l.id !== logId));
-      toast.success("Log entry deleted successfully.");
+      toast.success(data.message || "Log entry moved to Trash (10-day backup).");
     } catch (err: unknown) {
       toast.error("Failed to delete log: " + (err instanceof Error ? err.message : ""));
     } finally {
@@ -216,6 +230,8 @@ export default function EmailReportsPage() {
 
       setMembers(membersData);
       setSettings(settingsData);
+      setScheduleDayInput(settingsData.weekly_report_day || "Friday");
+      setScheduleTimeInput(settingsData.weekly_report_time || "20:00");
       setLogs((logsData as unknown as EmailLog[]) || []);
     } catch (err) {
       toast.error("Failed to load email reports data: " + (err instanceof Error ? err.message : ""));
@@ -229,12 +245,23 @@ export default function EmailReportsPage() {
     loadData();
   }, [loadData]);
 
+  useRealtimeSync(["settings", "members", "all"], () => {
+    void loadData();
+  });
+
   const handleRefresh = () => {
     setIsRefreshing(true);
     loadData();
   };
 
-  // Toggle Automatic Friday Email Sending ON / OFF
+  const scheduledDay = settings?.weekly_report_day || "Friday";
+  const scheduledTime = settings?.weekly_report_time || "20:00";
+  const scheduledTimezone = settings?.timezone || "Asia/Dhaka";
+  const scheduledDayBn = getBanglaWeekdayName(scheduledDay);
+  const scheduledTime12h = formatTime12Hour(scheduledTime);
+  const scheduledTimeBn = formatBanglaTime(scheduledTime);
+
+  // Toggle Automatic Weekly Email Sending ON / OFF
   const handleToggleAutoEmail = async () => {
     if (!settings) return;
     const currentState = Boolean(settings.auto_email_enabled);
@@ -250,7 +277,9 @@ export default function EmailReportsPage() {
       setSettings(updated);
 
       if (nextState) {
-        toast.success("✅ Automatic weekly reporting is now ACTIVE! Emails will send every Friday at 8:00 PM.");
+        toast.success(
+          `✅ Automatic weekly reporting is now ACTIVE! Emails will send every ${scheduledDay} at ${scheduledTime12h}.`
+        );
       } else {
         toast.info("🔒 Safety Lock Activated. Automatic email sending is now PAUSED.");
       }
@@ -258,6 +287,28 @@ export default function EmailReportsPage() {
       toast.error("Failed to update automatic email status: " + (err instanceof Error ? err.message : ""));
     } finally {
       setIsToggling(false);
+    }
+  };
+
+  // Inline Save Schedule (Day & Time)
+  const handleSaveScheduleInline = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      setIsSavingSchedule(true);
+      const supabase = createClient();
+      const updated = await updateSettings(supabase, {
+        weekly_report_day: scheduleDayInput,
+        weekly_report_time: scheduleTimeInput,
+      });
+      setSettings(updated);
+      setIsEditingSchedule(false);
+      toast.success(
+        `✅ Schedule updated: Every ${scheduleDayInput} at ${formatTime12Hour(scheduleTimeInput)} (${scheduledTimezone})`
+      );
+    } catch (err: unknown) {
+      toast.error("Failed to update schedule: " + (err instanceof Error ? err.message : ""));
+    } finally {
+      setIsSavingSchedule(false);
     }
   };
 
@@ -343,7 +394,7 @@ export default function EmailReportsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Weekly Email Reports & Automation"
-        description="Control automated Friday email reporting, toggle schedule ON/OFF, and monitor delivery audit logs."
+        description={`Control automated ${scheduledDay} (${scheduledTime12h}) email reporting, toggle schedule ON/OFF, and monitor delivery audit logs.`}
         actions={
           <div className="flex items-center gap-2">
             <Button
@@ -384,7 +435,7 @@ export default function EmailReportsPage() {
                 {isAutoEnabled ? (
                   <Badge variant="success" className="px-2.5 py-1 text-xs gap-1.5 font-bold">
                     <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                    <span>AUTOMATIC FRIDAY DISPATCH: ACTIVE (সক্রিয়)</span>
+                    <span>AUTOMATIC {scheduledDay.toUpperCase()} DISPATCH: ACTIVE (সক্রিয়)</span>
                   </Badge>
                 ) : (
                   <Badge variant="destructive" className="px-2.5 py-1 text-xs gap-1.5 font-bold bg-amber-600 text-white">
@@ -402,7 +453,7 @@ export default function EmailReportsPage() {
 
               <p className="text-xs sm:text-sm text-muted-foreground max-w-2xl">
                 {isAutoEnabled
-                  ? "প্রতি শুক্রবার রাত ৮:০০ টায় (Asia/Dhaka) গুগল অ্যাপস স্ক্রিপ্ট স্বয়ংক্রিয়ভাবে সকল সক্রিয় সদস্যের কাছে ব্যক্তিগত সাপ্তাহিক হিসাব এবং গ্রুপ লেজার ভিউয়ারের কাছে সামগ্রিক রিপোর্ট পাঠিয়ে দেবে।"
+                  ? `প্রতি ${scheduledDayBn} ${scheduledTimeBn} (${scheduledTime12h}, ${scheduledTimezone}) গুগল অ্যাপস স্ক্রিপ্ট স্বয়ংক্রিয়ভাবে সকল সক্রিয় সদস্যের কাছে ব্যক্তিগত সাপ্তাহিক হিসাব এবং গ্রুপ লেজার ভিউয়ারের কাছে সামগ্রিক রিপোর্ট পাঠিয়ে দেবে।`
                   : "অ্যাডমিন অনুমতি ছাড়া কোনো ইমেইল স্বয়ংক্রিয়ভাবে পাঠানো হবে না। আপনি প্রস্তুত হলে নিচের সুইচে ক্লিক করে এটি এক ক্লিকে চালু করতে পারেন।"}
               </p>
             </div>
@@ -464,18 +515,72 @@ export default function EmailReportsPage() {
         {/* Schedule */}
         <Card className="border-border/80 shadow-2xs">
           <CardContent className="p-4 sm:p-5">
-            <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block">
-              Scheduled Dispatch Time
-            </span>
-            <div className="text-base sm:text-lg font-bold text-foreground mt-1 flex items-center gap-1.5">
-              <Clock className="h-4 w-4 text-primary shrink-0" />
-              <span>
-                {settings?.weekly_report_day || "Friday"} at {settings?.weekly_report_time || "20:00"}
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block">
+                Scheduled Dispatch Time
               </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setScheduleDayInput(scheduledDay);
+                  setScheduleTimeInput(scheduledTime);
+                  setIsEditingSchedule(!isEditingSchedule);
+                }}
+                className="text-[11px] font-semibold text-primary hover:underline inline-flex items-center gap-1 cursor-pointer"
+                title="Change schedule day and time"
+              >
+                <Edit2 className="h-3 w-3" />
+                <span>{isEditingSchedule ? "Cancel" : "Change"}</span>
+              </button>
             </div>
-            <p className="text-[11px] text-muted-foreground mt-1">
-              Bangladesh Time (Asia/Dhaka) &bull; Configurable in Settings
-            </p>
+
+            {isEditingSchedule ? (
+              <form onSubmit={handleSaveScheduleInline} className="mt-2 space-y-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  <select
+                    value={scheduleDayInput}
+                    onChange={(e) => setScheduleDayInput(e.target.value)}
+                    className="h-8 rounded-md border border-input bg-background px-2 text-xs font-medium"
+                  >
+                    <option value="Friday">Friday</option>
+                    <option value="Saturday">Saturday</option>
+                    <option value="Sunday">Sunday</option>
+                    <option value="Monday">Monday</option>
+                    <option value="Tuesday">Tuesday</option>
+                    <option value="Wednesday">Wednesday</option>
+                    <option value="Thursday">Thursday</option>
+                  </select>
+                  <Input
+                    type="time"
+                    value={scheduleTimeInput}
+                    onChange={(e) => setScheduleTimeInput(e.target.value)}
+                    className="h-8 text-xs"
+                  />
+                </div>
+                <Button
+                  type="submit"
+                  size="sm"
+                  variant="primary"
+                  isLoading={isSavingSchedule}
+                  className="h-7 text-xs w-full gap-1"
+                >
+                  <Save className="h-3 w-3" />
+                  <span>Save Time</span>
+                </Button>
+              </form>
+            ) : (
+              <>
+                <div className="text-base sm:text-lg font-bold text-foreground mt-1 flex items-center gap-1.5">
+                  <Clock className="h-4 w-4 text-primary shrink-0" />
+                  <span>
+                    {scheduledDay} at {scheduledTime12h}
+                  </span>
+                </div>
+                <p className="text-[11px] text-muted-foreground mt-1">
+                  Bangladesh Time ({scheduledTimezone}) &bull; {scheduledTime} (24h)
+                </p>
+              </>
+            )}
           </CardContent>
         </Card>
 
@@ -522,7 +627,7 @@ export default function EmailReportsPage() {
                 <span>Manual Testing & Trigger Controls</span>
               </h4>
               <p className="text-xs text-muted-foreground">
-                You can safely test email formatting or trigger an instant weekly dispatch without waiting for Friday.
+                You can safely test email formatting or trigger an instant weekly dispatch without waiting for {scheduledDay}.
               </p>
             </div>
 
@@ -863,7 +968,7 @@ export default function EmailReportsPage() {
           {filteredLogs.length === 0 ? (
             <div className="py-12 text-center text-sm text-muted-foreground">
               {logs.length === 0
-                ? "No email reports dispatched yet. When reports are sent on Fridays, audit receipts will appear here."
+                ? `No email reports dispatched yet. When reports are sent on ${scheduledDay}s, audit receipts will appear here.`
                 : "No logs match your filter criteria."}
             </div>
           ) : (
@@ -1008,10 +1113,10 @@ export default function EmailReportsPage() {
                 </div>
                 <div>
                   <CardTitle className="text-base font-bold text-foreground">
-                    Clear Delivery Audit Logs
+                    Move Delivery Logs to Trash
                   </CardTitle>
                   <p className="text-xs text-muted-foreground">
-                    ডেলিভারি অডিট হিস্টোরি ও লগ মুছে ফেলুন
+                    ডেলিভারি লগগুলো Trash-এর Emails সেকশনে ১০ দিনের ব্যাকআপ হিসেবে যাবে
                   </p>
                 </div>
               </div>
@@ -1050,7 +1155,7 @@ export default function EmailReportsPage() {
                       সবগুলো লগ মুছুন (Clear All Logs)
                     </span>
                     <span className="text-[11px] text-muted-foreground">
-                      মোট {logs.length}টি অডিট লগ রেকর্ড সম্পূর্ণ মুছে যাবে
+                      মোট {logs.length}টি অডিট লগ Trash (Emails সেকশন)-এ ১০ দিনের ব্যাকআপ হিসেবে যাবে
                     </span>
                   </div>
                 </label>
@@ -1075,7 +1180,7 @@ export default function EmailReportsPage() {
                       ব্যর্থ ও ডুপ্লিকেট স্কিপড লগ মুছুন (Failed & Skipped Only)
                     </span>
                     <span className="text-[11px] text-muted-foreground">
-                      মোট {failedCount + skippedCount}টি ব্যর্থ বা অতিরিক্ত রেকর্ড মুছে যাবে, সফলগুলো অক্ষত থাকবে
+                      মোট {failedCount + skippedCount}টি ব্যর্থ বা অতিরিক্ত রেকর্ড Trash-এ যাবে, সফলগুলো অক্ষত থাকবে
                     </span>
                   </div>
                 </label>

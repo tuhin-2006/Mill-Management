@@ -10,6 +10,7 @@ import {
   History,
   Receipt,
   FileSpreadsheet,
+  Trash2,
   type LucideIcon,
 } from "lucide-react";
 import { UserRole } from "@/types";
@@ -56,6 +57,11 @@ export const adminNavigation: NavItem[] = [
     label: "Email Reports",
     href: "/email-reports",
     icon: Mail,
+  },
+  {
+    label: "Trash",
+    href: "/trash",
+    icon: Trash2,
   },
   {
     label: "Settings",

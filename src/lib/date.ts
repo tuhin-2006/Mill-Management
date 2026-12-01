@@ -192,3 +192,116 @@ export function getPresetDateRange(preset: DatePreset): {
 
   return { startDate: "", endDate: "" };
 }
+
+const BANGLA_DIGITS = ["০", "১", "২", "৩", "৪", "৫", "৬", "৭", "৮", "৯"];
+
+const BANGLA_WEEKDAYS: Record<string, string> = {
+  saturday: "শনিবার",
+  sunday: "রবিবার",
+  monday: "সোমবার",
+  tuesday: "মঙ্গলবার",
+  wednesday: "বুধবার",
+  thursday: "বৃহস্পতিবার",
+  friday: "শুক্রবার",
+};
+
+/**
+ * Converts ASCII digits to Bengali digits (e.g. "20:00" -> "২০:০০").
+ */
+export function toBanglaDigits(value: string | number): string {
+  return String(value).replace(/\d/g, (d) => BANGLA_DIGITS[Number(d)] ?? d);
+}
+
+/**
+ * Returns the Bengali weekday name for an English weekday (e.g. "Friday" -> "শুক্রবার").
+ */
+export function getBanglaWeekdayName(dayName?: string | null): string {
+  if (!dayName) return "শুক্রবার";
+  return BANGLA_WEEKDAYS[dayName.trim().toLowerCase()] || dayName;
+}
+
+function parse24HourTime(time24?: string | null): { hour: number; minute: number } {
+  const parts = (time24 || "20:00").trim().split(":");
+  const parsedH = parseInt(parts[0] || "20", 10);
+  const parsedM = parseInt(parts[1] || "0", 10);
+  const hour = Number.isFinite(parsedH) ? ((parsedH % 24) + 24) % 24 : 20;
+  const minute = Number.isFinite(parsedM) ? Math.max(0, Math.min(59, parsedM)) : 0;
+  return { hour, minute };
+}
+
+/**
+ * Formats a 24-hour HH:MM string into 12-hour format (e.g. "20:00" -> "8:00 PM").
+ */
+export function formatTime12Hour(time24?: string | null): string {
+  const { hour, minute } = parse24HourTime(time24);
+  const suffix = hour >= 12 ? "PM" : "AM";
+  const hour12 = hour % 12 || 12;
+  return `${hour12}:${String(minute).padStart(2, "0")} ${suffix}`;
+}
+
+/**
+ * Formats a 24-hour HH:MM string into natural Bengali time (e.g. "20:00" -> "রাত ৮:০০ টায়").
+ */
+export function formatBanglaTime(time24?: string | null): string {
+  const { hour, minute } = parse24HourTime(time24);
+  const hour12 = hour % 12 || 12;
+
+  let period = "রাত";
+  if (hour >= 4 && hour < 6) {
+    period = "ভোর";
+  } else if (hour >= 6 && hour < 12) {
+    period = "সকাল";
+  } else if (hour >= 12 && hour < 16) {
+    period = "দুপুর";
+  } else if (hour >= 16 && hour < 18) {
+    period = "বিকাল";
+  } else if (hour >= 18 && hour < 20) {
+    period = "সন্ধ্যা";
+  }
+
+  return `${period} ${toBanglaDigits(hour12)}:${toBanglaDigits(String(minute).padStart(2, "0"))} টায়`;
+}
+
+/**
+ * Computes human-readable remaining backup time before automatic deletion.
+ */
+export function formatTrashRemainingTime(expiresAt: string): {
+  label: string;
+  banglaLabel: string;
+  daysLeft: number;
+  isExpiringSoon: boolean;
+  isCritical: boolean;
+} {
+  const diffMs = new Date(expiresAt).getTime() - Date.now();
+  if (isNaN(diffMs) || diffMs <= 0) {
+    return {
+      label: "Expiring now",
+      banglaLabel: "শীঘ্রই মুছে যাবে",
+      daysLeft: 0,
+      isExpiringSoon: true,
+      isCritical: true,
+    };
+  }
+
+  const totalHours = Math.ceil(diffMs / (1000 * 60 * 60));
+  const daysLeft = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+
+  if (totalHours < 24) {
+    return {
+      label: `${totalHours} hour${totalHours === 1 ? "" : "s"} left`,
+      banglaLabel: `${toBanglaDigits(totalHours)} ঘণ্টা বাকি`,
+      daysLeft: 0,
+      isExpiringSoon: true,
+      isCritical: true,
+    };
+  }
+
+  return {
+    label: `${daysLeft} day${daysLeft === 1 ? "" : "s"} left`,
+    banglaLabel: `${toBanglaDigits(daysLeft)} দিন বাকি`,
+    daysLeft,
+    isExpiringSoon: daysLeft <= 3,
+    isCritical: daysLeft <= 1,
+  };
+}
+

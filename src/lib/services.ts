@@ -21,8 +21,22 @@ import {
   MemberPersonalStatement,
   EmailLog,
   Adjustment,
+  TrashCategory,
+  TrashItem,
 } from "@/types";
 import { getTodayInDhaka, getWeekdayName, isFridayDate } from "@/lib/date";
+import {
+  buildEmailTrashRecord,
+  buildMealTrashRecord,
+  buildMemberTrashRecord,
+  buildPaymentTrashRecord,
+  clearTrashRecords,
+  deleteTrashRecordPermanently,
+  fetchTrashItems,
+  moveRecordsToTrash,
+  purgeExpiredTrashItems,
+  restoreTrashRecord,
+} from "@/lib/trash";
 
 // ==============================================================================
 // In-Memory Fast Cache (Zero-latency client navigation & instant revalidation)
@@ -391,50 +405,117 @@ export async function getEmailLogs(
 }
 
 /**
- * Delete a single email log entry
+ * Delete a single email log entry (moves to 10-day Trash first)
  */
 export async function deleteEmailLog(
   supabase: SupabaseClient,
-  logId: string
+  logId: string,
+  deletedBy?: string | null
 ): Promise<void> {
+  const { data: logRow, error: fetchErr } = await supabase
+    .from("email_logs")
+    .select("*, member:members(name)")
+    .eq("id", logId)
+    .maybeSingle();
+
+  if (fetchErr) {
+    throw new Error(`Failed to load email log before deleting: ${fetchErr.message}`);
+  }
+
+  if (logRow) {
+    await moveRecordsToTrash(
+      supabase,
+      [buildEmailTrashRecord(logRow as unknown as EmailLog)],
+      deletedBy
+    );
+  }
+
   const { error } = await supabase.from("email_logs").delete().eq("id", logId);
   if (error) {
     throw new Error(`Failed to delete email log: ${error.message}`);
   }
+  invalidateCache("trash");
 }
 
 /**
- * Clear email logs by mode
+ * Clear email logs by mode (moves matching logs to 10-day Trash first)
  */
 export async function clearEmailLogs(
   supabase: SupabaseClient,
-  mode: "all" | "failed_or_skipped" | "older_than_30_days" = "all"
-): Promise<void> {
-  let query = supabase.from("email_logs").delete();
+  mode: "all" | "failed_or_skipped" | "older_than_30_days" = "all",
+  deletedBy?: string | null
+): Promise<number> {
+  let fetchQuery = supabase.from("email_logs").select("*, member:members(name)");
 
   if (mode === "failed_or_skipped") {
-    query = query.in("status", ["failed", "skipped_duplicate"]);
+    fetchQuery = fetchQuery.in("status", ["failed", "skipped_duplicate"]);
   } else if (mode === "older_than_30_days") {
     const thirtyDaysAgo = new Date(Date.now() - 30 * 86400000).toISOString();
-    query = query.lt("created_at", thirtyDaysAgo);
-  } else {
-    query = query.neq("id", "00000000-0000-0000-0000-000000000000");
+    fetchQuery = fetchQuery.lt("created_at", thirtyDaysAgo);
   }
 
-  const { error } = await query;
-  if (error) {
-    throw new Error(`Failed to clear email logs: ${error.message}`);
+  const { data: matchingLogs, error: fetchErr } = await fetchQuery;
+  if (fetchErr) {
+    throw new Error(`Failed to load email logs before clearing: ${fetchErr.message}`);
   }
+
+  const logs = (matchingLogs || []) as unknown as EmailLog[];
+  if (logs.length === 0) {
+    return 0;
+  }
+
+  await moveRecordsToTrash(
+    supabase,
+    logs.map((log) => buildEmailTrashRecord(log)),
+    deletedBy
+  );
+
+  const ids = logs.map((l) => l.id);
+  const chunkSize = 100;
+  for (let i = 0; i < ids.length; i += chunkSize) {
+    const chunk = ids.slice(i, i + chunkSize);
+    const { error } = await supabase.from("email_logs").delete().in("id", chunk);
+    if (error) {
+      throw new Error(`Failed to clear email logs: ${error.message}`);
+    }
+  }
+
+  invalidateCache("trash");
+  return logs.length;
 }
 
 /**
- * 5.1 Delete a member and clean up associated records
+ * 5.1 Delete a member (moves member + associated records to 10-day Trash first)
  */
 export async function deleteMember(
   supabase: SupabaseClient,
-  id: string
+  id: string,
+  deletedBy?: string | null
 ): Promise<void> {
-  invalidateCache();
+  const [memberRes, mealsRes, depositsRes, adjustmentsRes] = await Promise.all([
+    supabase.from("members").select("*").eq("id", id).single(),
+    supabase.from("meal_entries").select("*").eq("member_id", id),
+    supabase.from("deposits").select("*").eq("member_id", id),
+    supabase.from("adjustments").select("*").eq("member_id", id),
+  ]);
+
+  if (memberRes.error || !memberRes.data) {
+    throw new Error(`Member not found: ${memberRes.error?.message || "Unknown error"}`);
+  }
+
+  await moveRecordsToTrash(
+    supabase,
+    [
+      buildMemberTrashRecord(
+        memberRes.data as Member,
+        (mealsRes.data || []) as MealEntry[],
+        (depositsRes.data || []) as Deposit[],
+        (adjustmentsRes.data || []) as Adjustment[]
+      ),
+    ],
+    deletedBy
+  );
+
   // Delete associated child records first to satisfy foreign key constraints
   await supabase.from("meal_entries").delete().eq("member_id", id);
   await supabase.from("deposits").delete().eq("member_id", id);
@@ -446,6 +527,7 @@ export async function deleteMember(
   if (error) {
     throw new Error(`Failed to delete member: ${error.message}`);
   }
+  invalidateCache();
 }
 
 /**
@@ -534,13 +616,32 @@ export async function saveDailyMeals(
 }
 
 /**
- * 8. Delete daily meal entries for a given date
+ * 8. Delete daily meal entries for a given date (moves to 10-day Trash first)
  */
 export async function deleteDailyMeals(
   supabase: SupabaseClient,
-  dateString: string
+  dateString: string,
+  deletedBy?: string | null
 ): Promise<void> {
-  invalidateCache();
+  const { data: existingRows, error: fetchErr } = await supabase
+    .from("meal_entries")
+    .select("*, member:members(id, name)")
+    .eq("meal_date", dateString);
+
+  if (fetchErr) {
+    throw new Error(`Failed to load daily meals before deleting: ${fetchErr.message}`);
+  }
+
+  const entries = (existingRows || []) as MealEntry[];
+  const hasPositiveMeals = entries.some((e) => (Number(e.quantity) || 0) > 0);
+  if (entries.length > 0 && hasPositiveMeals) {
+    await moveRecordsToTrash(
+      supabase,
+      [buildMealTrashRecord(dateString, entries)],
+      deletedBy
+    );
+  }
+
   const { error } = await supabase
     .from("meal_entries")
     .delete()
@@ -549,6 +650,7 @@ export async function deleteDailyMeals(
   if (error) {
     throw new Error(`Failed to delete daily meals: ${error.message}`);
   }
+  invalidateCache();
 }
 
 /**
@@ -652,17 +754,36 @@ export async function updateDeposit(
 }
 
 /**
- * 12. Delete deposit
+ * 12. Delete deposit (moves to 10-day Trash first)
  */
 export async function deleteDeposit(
   supabase: SupabaseClient,
-  id: string
+  id: string,
+  deletedBy?: string | null
 ): Promise<void> {
-  invalidateCache();
+  const { data: existingDeposit, error: fetchErr } = await supabase
+    .from("deposits")
+    .select("*, member:members(id, name)")
+    .eq("id", id)
+    .maybeSingle();
+
+  if (fetchErr) {
+    throw new Error(`Failed to load payment before deleting: ${fetchErr.message}`);
+  }
+
+  if (existingDeposit) {
+    await moveRecordsToTrash(
+      supabase,
+      [buildPaymentTrashRecord(existingDeposit as Deposit)],
+      deletedBy
+    );
+  }
+
   const { error } = await supabase.from("deposits").delete().eq("id", id);
   if (error) {
     throw new Error(`Failed to delete deposit: ${error.message}`);
   }
+  invalidateCache();
 }
 
 export interface DashboardData {
@@ -1972,3 +2093,42 @@ export async function getGroupAggregateLedger(
   setToCache(cacheKey, report);
   return report;
 }
+
+/**
+ * 20. Trash & 10-Day Backup Services
+ */
+export async function getTrashItems(
+  supabase: SupabaseClient,
+  category: TrashCategory | "all" = "all"
+): Promise<TrashItem[]> {
+  return fetchTrashItems(supabase, category);
+}
+
+export async function restoreTrashItem(
+  supabase: SupabaseClient,
+  trashId: string
+): Promise<TrashItem> {
+  const restored = await restoreTrashRecord(supabase, trashId);
+  invalidateCache();
+  return restored;
+}
+
+export async function permanentlyDeleteTrashItem(
+  supabase: SupabaseClient,
+  trashId: string
+): Promise<void> {
+  await deleteTrashRecordPermanently(supabase, trashId);
+  invalidateCache("trash");
+}
+
+export async function emptyTrash(
+  supabase: SupabaseClient,
+  category: TrashCategory | "all" = "all"
+): Promise<number> {
+  const count = await clearTrashRecords(supabase, category);
+  invalidateCache("trash");
+  return count;
+}
+
+export { purgeExpiredTrashItems };
+
