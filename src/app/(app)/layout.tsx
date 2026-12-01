@@ -1,7 +1,10 @@
 import { redirect } from "next/navigation";
 import { headers } from "next/headers";
-import { createClient, getAuthenticatedUser } from "@/lib/supabase/server";
-import { getCurrentUserProfile } from "@/lib/services";
+import {
+  createClient,
+  getAuthenticatedUser,
+  getServerCurrentUserProfile,
+} from "@/lib/supabase/server";
 import { AppShell } from "@/components/layout/app-shell";
 
 export default async function AppLayout({
@@ -23,7 +26,7 @@ export default async function AppLayout({
     }
 
     userEmail = user.email;
-    const profile = await getCurrentUserProfile(supabase, user);
+    const profile = await getServerCurrentUserProfile(supabase, user);
     if (profile) {
       userRole = profile.role;
       memberName = profile.member_name;

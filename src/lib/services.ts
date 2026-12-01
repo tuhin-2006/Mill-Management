@@ -796,13 +796,13 @@ export async function deleteDailyMeals(
 }
 
 /**
- * 9. Fetch deposits with member details
+ * Internal flat deposits query (avoids PostgREST nested member join overhead)
  */
-export async function getDeposits(supabase: SupabaseClient): Promise<Deposit[]> {
-  return withClientCache("deposits", async () => {
+async function getRawDeposits(supabase: SupabaseClient): Promise<Deposit[]> {
+  return withClientCache("deposits_raw", async () => {
     const { data, error } = await supabase
       .from("deposits")
-      .select("*, member:members(*)")
+      .select("*")
       .order("deposit_date", { ascending: false });
 
     if (error) {
@@ -813,6 +813,23 @@ export async function getDeposits(supabase: SupabaseClient): Promise<Deposit[]> 
     return (data || []).map((d) => ({
       ...d,
       amount: Number(d.amount),
+    }));
+  });
+}
+
+/**
+ * 9. Fetch deposits with member details
+ */
+export async function getDeposits(supabase: SupabaseClient): Promise<Deposit[]> {
+  return withClientCache("deposits", async () => {
+    const [rawDeposits, members] = await Promise.all([
+      getRawDeposits(supabase),
+      getMembers(supabase),
+    ]);
+    const membersMap = new Map(members.map((m) => [m.id, m]));
+    return rawDeposits.map((d) => ({
+      ...d,
+      member: membersMap.get(d.member_id),
     }));
   });
 }
@@ -936,6 +953,104 @@ export interface DashboardData {
   recentDeposits: Deposit[];
 }
 
+function buildGroupSummaryFromTables(
+  today: string,
+  members: Member[],
+  allMeals: MealEntry[],
+  allDeposits: Deposit[],
+  allAdjustments: Adjustment[]
+): { summary: GroupSummary; todayMeals: MealEntry[] } {
+  const todayMeals: MealEntry[] = [];
+  const mealsByMember = new Map<string, MealEntry[]>();
+  const depositsByMember = new Map<string, number>();
+  const adjustmentsByMember = new Map<string, number>();
+
+  let todayTotalMeals = 0;
+  let todayTotalCost = 0;
+  let todayLunchCount = 0;
+  let todayDinnerCount = 0;
+  let totalGroupExpense = 0;
+  let totalGroupDeposit = 0;
+  let totalGroupAdjustment = 0;
+
+  for (const meal of allMeals) {
+    if (meal.meal_date === today) {
+      todayMeals.push(meal);
+      if (meal.quantity > 0) {
+        todayTotalMeals += meal.quantity;
+        todayTotalCost += meal.quantity * meal.unit_price;
+        if (meal.session === "lunch") todayLunchCount += meal.quantity;
+        if (meal.session === "dinner") todayDinnerCount += meal.quantity;
+      }
+    }
+    if (meal.quantity > 0) {
+      totalGroupExpense += meal.quantity * meal.unit_price;
+    }
+    const list = mealsByMember.get(meal.member_id);
+    if (list) list.push(meal);
+    else mealsByMember.set(meal.member_id, [meal]);
+  }
+
+  for (const d of allDeposits) {
+    totalGroupDeposit += d.amount;
+    depositsByMember.set(d.member_id, (depositsByMember.get(d.member_id) || 0) + d.amount);
+  }
+
+  for (const a of allAdjustments) {
+    totalGroupAdjustment += a.amount;
+    if (a.member_id) {
+      adjustmentsByMember.set(a.member_id, (adjustmentsByMember.get(a.member_id) || 0) + a.amount);
+    }
+  }
+
+  const memberSummaries: MemberSummary[] = members.map((member) => {
+    const memberMeals = mealsByMember.get(member.id) || [];
+    let totalLunch = 0;
+    let totalDinner = 0;
+    let totalCost = 0;
+
+    for (const meal of memberMeals) {
+      if (meal.quantity > 0) {
+        if (meal.session === "lunch") totalLunch += meal.quantity;
+        if (meal.session === "dinner") totalDinner += meal.quantity;
+        totalCost += meal.quantity * meal.unit_price;
+      }
+    }
+
+    const totalDeposited = depositsByMember.get(member.id) || 0;
+    const totalAdjusted = adjustmentsByMember.get(member.id) || 0;
+    return {
+      id: member.id,
+      name: member.name,
+      status: member.status,
+      total_meals: totalLunch + totalDinner,
+      total_lunch: totalLunch,
+      total_dinner: totalDinner,
+      total_meal_cost: totalCost,
+      total_deposited: totalDeposited,
+      initial_balance: totalAdjusted,
+      balance: totalDeposited + totalAdjusted - totalCost,
+    };
+  });
+
+  const summary: GroupSummary = {
+    today_date: today,
+    today_total_meals: todayTotalMeals,
+    today_total_cost: todayTotalCost,
+    today_lunch_count: todayLunchCount,
+    today_dinner_count: todayDinnerCount,
+    total_group_deposit: totalGroupDeposit,
+    total_group_adjustment: totalGroupAdjustment,
+    total_group_expense: totalGroupExpense,
+    remaining_group_balance: totalGroupDeposit + totalGroupAdjustment - totalGroupExpense,
+    active_members_count: members.filter((m) => m.status === "active").length,
+    total_members_count: members.length,
+    member_summaries: memberSummaries,
+  };
+
+  return { summary, todayMeals };
+}
+
 /**
  * 12.1 Unified Dashboard Data Fetcher (Fast single parallel query)
  */
@@ -945,11 +1060,11 @@ export async function getDashboardData(
   return withClientCache("dashboard_data", async () => {
     const today = getTodayInDhaka();
 
-    // Reuse deduplicated/cached table datasets in parallel
-    const [members, rawMeals, allDeposits, allAdjustments] = await Promise.all([
+    // Fetch each base table strictly once in parallel (no duplicate member join)
+    const [members, rawMeals, rawDeposits, allAdjustments] = await Promise.all([
       getMembers(supabase),
       getRawMealEntries(supabase),
-      getDeposits(supabase),
+      getRawDeposits(supabase),
       getRawAdjustments(supabase),
     ]);
 
@@ -961,95 +1076,27 @@ export async function getDashboardData(
       member: m.member || membersMap.get(m.member_id),
     }));
 
-    // Today's meal entries
-    const todayMeals = allMeals.filter((m) => m.meal_date === today);
+    const allDeposits: Deposit[] = rawDeposits.map((d) => ({
+      ...d,
+      member: d.member || membersMap.get(d.member_id),
+    }));
 
-    // Recent 5 deposits
-    const recentDeposits = allDeposits.slice(0, 5);
-
-    // Member summaries
-    const memberSummaries: MemberSummary[] = members.map((member) => {
-      const memberMeals = allMeals.filter((m) => m.member_id === member.id);
-      const memberDeposits = allDeposits.filter((d) => d.member_id === member.id);
-      const memberAdjustments = allAdjustments.filter((a) => a.member_id === member.id);
-
-      let totalLunch = 0;
-      let totalDinner = 0;
-      let totalCost = 0;
-
-      for (const meal of memberMeals) {
-        if (meal.quantity > 0) {
-          if (meal.session === "lunch") totalLunch += meal.quantity;
-          if (meal.session === "dinner") totalDinner += meal.quantity;
-          totalCost += meal.quantity * meal.unit_price;
-        }
-      }
-
-      const totalDeposited = memberDeposits.reduce((acc, d) => acc + d.amount, 0);
-      const totalAdjusted = memberAdjustments.reduce((acc, a) => acc + a.amount, 0);
-      const balance = totalDeposited + totalAdjusted - totalCost;
-
-      return {
-        id: member.id,
-        name: member.name,
-        status: member.status,
-        total_meals: totalLunch + totalDinner,
-        total_lunch: totalLunch,
-        total_dinner: totalDinner,
-        total_meal_cost: totalCost,
-        total_deposited: totalDeposited,
-        initial_balance: totalAdjusted,
-        balance,
-      };
-    });
-
-    // Today's group statistics
-    let todayTotalMeals = 0;
-    let todayTotalCost = 0;
-    let todayLunchCount = 0;
-    let todayDinnerCount = 0;
-
-    for (const meal of todayMeals) {
-      if (meal.quantity > 0) {
-        todayTotalMeals += meal.quantity;
-        todayTotalCost += meal.quantity * meal.unit_price;
-        if (meal.session === "lunch") todayLunchCount += meal.quantity;
-        if (meal.session === "dinner") todayDinnerCount += meal.quantity;
-      }
-    }
-
-    // All-time group financial statistics (including initial balance adjustments)
-    const totalGroupDeposit = allDeposits.reduce((acc, d) => acc + d.amount, 0);
-    const totalGroupAdjustment = allAdjustments.reduce((acc, a) => acc + a.amount, 0);
-    const totalGroupExpense = allMeals.reduce(
-      (acc, m) => acc + (m.quantity > 0 ? m.quantity * m.unit_price : 0),
-      0
+    const { summary, todayMeals } = buildGroupSummaryFromTables(
+      today,
+      members,
+      allMeals,
+      allDeposits,
+      allAdjustments
     );
-    const remainingGroupBalance = totalGroupDeposit + totalGroupAdjustment - totalGroupExpense;
-    const activeMembersCount = members.filter((m) => m.status === "active").length;
-
-    const summary: GroupSummary = {
-      today_date: today,
-      today_total_meals: todayTotalMeals,
-      today_total_cost: todayTotalCost,
-      today_lunch_count: todayLunchCount,
-      today_dinner_count: todayDinnerCount,
-      total_group_deposit: totalGroupDeposit,
-      total_group_adjustment: totalGroupAdjustment,
-      total_group_expense: totalGroupExpense,
-      remaining_group_balance: remainingGroupBalance,
-      active_members_count: activeMembersCount,
-      total_members_count: members.length,
-      member_summaries: memberSummaries,
-    };
 
     const dashboardData: DashboardData = {
       summary,
       todayMeals,
-      recentDeposits,
+      recentDeposits: allDeposits.slice(0, 5),
     };
 
     setToCache("group_summary", summary);
+    setToCache("deposits", allDeposits);
     return dashboardData;
   });
 }
@@ -1063,92 +1110,22 @@ export async function getGroupSummary(
   return withClientCache("group_summary", async () => {
     const today = getTodayInDhaka();
 
-    // Reuse deduplicated/cached table datasets in parallel
-    const [members, allMeals, allDeposits, allAdjustments] = await Promise.all([
+    const [members, allMeals, rawDeposits, allAdjustments] = await Promise.all([
       getMembers(supabase),
       getRawMealEntries(supabase),
-      getDeposits(supabase),
+      getRawDeposits(supabase),
       getRawAdjustments(supabase),
     ]);
 
-    const todayMeals: MealEntry[] = allMeals.filter((m) => m.meal_date === today);
-
-    // Member summaries map
-    const memberSummaries: MemberSummary[] = members.map((member) => {
-      const memberMeals = allMeals.filter((m) => m.member_id === member.id);
-      const memberDeposits = allDeposits.filter((d) => d.member_id === member.id);
-      const memberAdjustments = allAdjustments.filter((a) => a.member_id === member.id);
-
-      let totalLunch = 0;
-      let totalDinner = 0;
-      let totalCost = 0;
-
-      for (const meal of memberMeals) {
-        if (meal.quantity > 0) {
-          if (meal.session === "lunch") totalLunch += meal.quantity;
-          if (meal.session === "dinner") totalDinner += meal.quantity;
-          totalCost += meal.quantity * meal.unit_price;
-        }
-      }
-
-      const totalDeposited = memberDeposits.reduce((acc, d) => acc + d.amount, 0);
-      const totalAdjusted = memberAdjustments.reduce((acc, a) => acc + a.amount, 0);
-      const balance = totalDeposited + totalAdjusted - totalCost;
-
-      return {
-        id: member.id,
-        name: member.name,
-        status: member.status,
-        total_meals: totalLunch + totalDinner,
-        total_lunch: totalLunch,
-        total_dinner: totalDinner,
-        total_meal_cost: totalCost,
-        total_deposited: totalDeposited,
-        initial_balance: totalAdjusted,
-        balance,
-      };
-    });
-
-    // Today's group statistics
-    let todayTotalMeals = 0;
-    let todayTotalCost = 0;
-    let todayLunchCount = 0;
-    let todayDinnerCount = 0;
-
-    for (const meal of todayMeals) {
-      if (meal.quantity > 0) {
-        todayTotalMeals += meal.quantity;
-        todayTotalCost += meal.quantity * meal.unit_price;
-        if (meal.session === "lunch") todayLunchCount += meal.quantity;
-        if (meal.session === "dinner") todayDinnerCount += meal.quantity;
-      }
-    }
-
-    // All-time group financial statistics (incorporating initial balance adjustments)
-    const totalGroupDeposit = allDeposits.reduce((acc, d) => acc + d.amount, 0);
-    const totalGroupAdjustment = allAdjustments.reduce((acc, a) => acc + a.amount, 0);
-    const totalGroupExpense = allMeals.reduce(
-      (acc, m) => acc + (m.quantity > 0 ? m.quantity * m.unit_price : 0),
-      0
+    const { summary } = buildGroupSummaryFromTables(
+      today,
+      members,
+      allMeals,
+      rawDeposits,
+      allAdjustments
     );
-    const remainingGroupBalance = totalGroupDeposit + totalGroupAdjustment - totalGroupExpense;
 
-    const activeMembersCount = members.filter((m) => m.status === "active").length;
-
-    return {
-      today_date: today,
-      today_total_meals: todayTotalMeals,
-      today_total_cost: todayTotalCost,
-      today_lunch_count: todayLunchCount,
-      today_dinner_count: todayDinnerCount,
-      total_group_deposit: totalGroupDeposit,
-      total_group_adjustment: totalGroupAdjustment,
-      total_group_expense: totalGroupExpense,
-      remaining_group_balance: remainingGroupBalance,
-      active_members_count: activeMembersCount,
-      total_members_count: members.length,
-      member_summaries: memberSummaries,
-    };
+    return summary;
   });
 }
 
@@ -1348,7 +1325,7 @@ export async function getPeriodLedgerReport(
       [members, meals, deposits, adjustments] = await Promise.all([
         getMembers(supabase),
         getRawMealEntries(supabase),
-        getDeposits(supabase),
+        getRawDeposits(supabase),
         getRawAdjustments(supabase),
       ]);
     } catch (err) {
@@ -1746,7 +1723,7 @@ export async function getCurrentUserProfile(
 
   const { data: profile, error: profErr } = await supabase
     .from("profiles")
-    .select("*")
+    .select("*, member:members(name)")
     .eq("id", user.id)
     .single();
 
@@ -1759,6 +1736,12 @@ export async function getCurrentUserProfile(
   } else {
     role = (profile.role as UserRole) || (user.email?.toLowerCase().includes("admin") ? "admin" : "member");
     memberId = profile.member_id || null;
+    const joinedMember = (profile as { member?: { name?: string } | { name?: string }[] | null }).member;
+    if (joinedMember && !Array.isArray(joinedMember) && joinedMember.name) {
+      memberName = joinedMember.name;
+    } else if (Array.isArray(joinedMember) && joinedMember[0]?.name) {
+      memberName = joinedMember[0].name;
+    }
   }
 
   // If memberId is null and role is member, try resolving via members table
@@ -1774,7 +1757,7 @@ export async function getCurrentUserProfile(
       memberId = matchedMember.id;
       memberName = matchedMember.name;
     }
-  } else if (memberId) {
+  } else if (memberId && !memberName) {
     const { data: memberData } = await supabase
       .from("members")
       .select("name")
@@ -2365,17 +2348,21 @@ export function warmClientDataForRole(
 
   if (role === "admin") {
     const today = getTodayInDhaka();
+    // Phase 1: Lightweight metadata & today's meals first (never block main dashboard render)
     void Promise.allSettled([
       getSettings(supabase),
-      getDashboardData(supabase),
+      getMembers(supabase),
       getMealsForDate(supabase, today),
-      getPeriodLedgerReport(supabase, thisMonth.startDate, thisMonth.endDate, "all"),
-      getEmailLogs(supabase, 100),
-      getAdminUserCredentials(),
     ]).then(() => {
-      // Pre-compute default reports view in memory (0 extra queries once meal_entries_raw is warm)
-      void getDailyLedger(supabase, thisMonth.startDate, thisMonth.endDate).catch(() => {});
-      void getTrashItems(supabase, "all").catch(() => {});
+      // Phase 2: Staggered full ledger & email warmup when idle
+      window.setTimeout(() => {
+        void Promise.allSettled([
+          getPeriodLedgerReport(supabase, thisMonth.startDate, thisMonth.endDate, "all"),
+          getEmailLogs(supabase, 100),
+        ]).then(() => {
+          void getDailyLedger(supabase, thisMonth.startDate, thisMonth.endDate).catch(() => {});
+        });
+      }, 1200);
     });
     return;
   }

@@ -1,6 +1,8 @@
 import { createServerClient } from "@supabase/ssr";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 import { cache } from "react";
+import { getCurrentUserProfile } from "@/lib/services";
 
 /**
  * Creates a server Supabase client with cookie access.
@@ -39,9 +41,32 @@ export const createClient = cache(async () => {
 
 /**
  * Per-request memoized authentication check.
- * Ensures supabase.auth.getUser() is called at most once across Layout, Page, and Route handlers.
+ * Prefers fast JWT verification via getClaims() when available and falls back to getUser().
  */
-export const getAuthenticatedUser = cache(async (supabase: any) => {
+export const getAuthenticatedUser = cache(async (supabase: SupabaseClient) => {
+  if (typeof supabase.auth.getClaims === "function") {
+    try {
+      const { data, error } = await supabase.auth.getClaims();
+      const claims = data?.claims;
+      if (!error && claims?.sub) {
+        return {
+          id: claims.sub,
+          email: typeof claims.email === "string" ? claims.email : undefined,
+          user_metadata:
+            claims.user_metadata && typeof claims.user_metadata === "object"
+              ? (claims.user_metadata as Record<string, unknown>)
+              : {},
+          app_metadata:
+            claims.app_metadata && typeof claims.app_metadata === "object"
+              ? (claims.app_metadata as Record<string, unknown>)
+              : {},
+        };
+      }
+    } catch {
+      // Fall back safely to getUser()
+    }
+  }
+
   const {
     data: { user },
     error,
@@ -53,3 +78,16 @@ export const getAuthenticatedUser = cache(async (supabase: any) => {
 
   return user;
 });
+
+/**
+ * Per-request memoized user profile lookup shared across Layout and Page Server Components.
+ */
+export const getServerCurrentUserProfile = cache(
+  async (
+    supabase: SupabaseClient,
+    user: { id: string; email?: string } | null
+  ) => {
+    if (!user) return null;
+    return getCurrentUserProfile(supabase, user);
+  }
+);

@@ -1,34 +1,43 @@
-import { createClient, getAuthenticatedUser } from "@/lib/supabase/server";
+import { Suspense } from "react";
+import { redirect } from "next/navigation";
+import {
+  createClient,
+  getAuthenticatedUser,
+  getServerCurrentUserProfile,
+} from "@/lib/supabase/server";
 import {
   getDashboardData,
-  getCurrentUserProfile,
   getMemberPersonalStatement,
 } from "@/lib/services";
-import { Deposit, MealEntry, GroupSummary } from "@/types";
+import { Deposit, MealEntry, GroupSummary, UserRole } from "@/types";
 import { MemberDashboard } from "@/components/dashboard/member-dashboard";
 import { GroupLedgerViewerDashboard } from "@/components/dashboard/viewer-dashboard";
 import { AdminDashboard } from "@/components/dashboard/admin-dashboard";
 import { computeGroupAggregateReport } from "@/lib/aggregate-server";
+import DashboardLoading from "./loading";
 
-export default async function DashboardPage() {
-  const ssrNonce = crypto.randomUUID();
+async function DashboardDataSection({
+  role,
+  memberId,
+  ssrNonce,
+}: {
+  role: UserRole;
+  memberId: string | null;
+  ssrNonce: string;
+}) {
   const supabase = await createClient();
-  const user = await getAuthenticatedUser(supabase);
 
-  // Role-Based Dashboard Resolution (resolved with 0 duplicate network calls)
-  const profile = await getCurrentUserProfile(supabase, user);
-
-  if (profile?.role === "member") {
+  if (role === "member") {
     let statement = null;
-    if (profile.member_id) {
-      statement = await getMemberPersonalStatement(supabase, profile.member_id);
+    if (memberId) {
+      statement = await getMemberPersonalStatement(supabase, memberId);
     }
     if (statement) {
       return <MemberDashboard initialData={statement} ssrNonce={ssrNonce} />;
     }
   }
 
-  if (profile?.role === "group_ledger_viewer") {
+  if (role === "group_ledger_viewer") {
     const aggregateReport = await computeGroupAggregateReport();
     return <GroupLedgerViewerDashboard initialReport={aggregateReport} ssrNonce={ssrNonce} />;
   }
@@ -71,5 +80,28 @@ export default async function DashboardPage() {
       isTableMissing={isTableMissing}
       ssrNonce={ssrNonce}
     />
+  );
+}
+
+export default async function DashboardPage() {
+  const ssrNonce = crypto.randomUUID();
+  const supabase = await createClient();
+  const user = await getAuthenticatedUser(supabase);
+
+  if (!user) {
+    redirect("/login");
+  }
+
+  // Reuses the per-request memoized profile lookup already executed in AppLayout
+  const profile = await getServerCurrentUserProfile(supabase, user);
+
+  return (
+    <Suspense fallback={<DashboardLoading />}>
+      <DashboardDataSection
+        role={profile?.role || "admin"}
+        memberId={profile?.member_id || null}
+        ssrNonce={ssrNonce}
+      />
+    </Suspense>
   );
 }

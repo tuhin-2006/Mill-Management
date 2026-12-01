@@ -43,12 +43,27 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  let supabaseOrigin: string | null = null;
+  try {
+    if (process.env.NEXT_PUBLIC_SUPABASE_URL) {
+      supabaseOrigin = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL).origin;
+    }
+  } catch {
+    supabaseOrigin = null;
+  }
+
   return (
     <html
       lang="en"
       suppressHydrationWarning
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
+      {supabaseOrigin && (
+        <head>
+          <link rel="dns-prefetch" href={supabaseOrigin} />
+          <link rel="preconnect" href={supabaseOrigin} crossOrigin="anonymous" />
+        </head>
+      )}
       <body className="flex min-h-full flex-col bg-background text-foreground">
         <ThemeProvider
           attribute="class"

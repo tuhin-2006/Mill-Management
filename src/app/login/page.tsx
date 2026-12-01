@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { createClient } from "@/lib/supabase/client";
+import { invalidateCache } from "@/lib/services";
 import { siteConfig } from "@/config/site";
 import { toast } from "sonner";
 
@@ -46,6 +47,7 @@ export default function LoginPage() {
       return;
     }
 
+    let didRedirect = false;
     try {
       setIsLoading(true);
       const supabase = createClient();
@@ -68,16 +70,19 @@ export default function LoginPage() {
       }
 
       if (data.session) {
+        didRedirect = true;
+        invalidateCache();
         toast.success("Welcome back! Redirecting to your dashboard...");
-        router.push("/");
-        router.refresh();
+        router.replace("/");
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "An unexpected error occurred.";
       setErrorMessage(msg);
       toast.error(msg);
     } finally {
-      setIsLoading(false);
+      if (!didRedirect) {
+        setIsLoading(false);
+      }
     }
   };
 

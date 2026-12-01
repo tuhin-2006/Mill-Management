@@ -111,6 +111,7 @@ export function AdminDashboard({
           recentDeposits: initialRecentDeposits,
         });
         setToCache("group_summary", initialSummary);
+        setToCache(`meals_date_${initialSummary.today_date}`, initialTodayMeals);
       },
       () => {
         void refreshData();

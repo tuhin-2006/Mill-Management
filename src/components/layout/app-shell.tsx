@@ -124,16 +124,21 @@ function AppShellInner({
   React.useEffect(() => {
     if (typeof window === "undefined") return;
 
-    const timer = window.setTimeout(() => {
+    const routeTimer = window.setTimeout(() => {
+      router.prefetch("/login");
       for (const item of navItems) {
         router.prefetch(item.href);
       }
+    }, 150);
+
+    const dataTimer = window.setTimeout(() => {
       const supabase = createClient();
       warmClientDataForRole(supabase, userRole, memberId);
-    }, 120);
+    }, 650);
 
     return () => {
-      window.clearTimeout(timer);
+      window.clearTimeout(routeTimer);
+      window.clearTimeout(dataTimer);
     };
   }, [navItems, router, userRole, memberId]);
 
@@ -149,25 +154,29 @@ function AppShellInner({
   // Automatic logout on inactivity (15 mins with 1 min advance alert)
   useInactivityLogout();
 
-  // Automated background schedule guard (fallback trigger when admin visits app)
+  // Automated background schedule guard (deferred so it never competes with login/dashboard load)
   React.useEffect(() => {
     if (userRole !== "admin") return;
     const lastCheck = sessionStorage.getItem("mill_cron_checked_at");
     const now = Date.now();
     // Only check once every 5 minutes per browser session
     if (lastCheck && now - Number(lastCheck) < 5 * 60 * 1000) return;
-    sessionStorage.setItem("mill_cron_checked_at", String(now));
 
-    fetch("/api/cron/weekly-report?secret=mill_sec_9e21a4f08c3d7b6a12e5f804", { method: "GET" })
-      .then((res) => res.json())
-      .then((data) => {
-        if (data && data.status === "dispatched") {
-          toast.success(`সাপ্তাহিক রিপোর্ট স্বয়ংক্রিয়ভাবে প্রেরিত হয়েছে (${data.sentCount} জন পেয়েছেন)!`, {
-            duration: 6000,
-          });
-        }
-      })
-      .catch(() => {});
+    const timer = window.setTimeout(() => {
+      sessionStorage.setItem("mill_cron_checked_at", String(Date.now()));
+      fetch("/api/cron/weekly-report?secret=mill_sec_9e21a4f08c3d7b6a12e5f804", { method: "GET" })
+        .then((res) => res.json())
+        .then((data) => {
+          if (data && data.status === "dispatched") {
+            toast.success(`সাপ্তাহিক রিপোর্ট স্বয়ংক্রিয়ভাবে প্রেরিত হয়েছে (${data.sentCount} জন পেয়েছেন)!`, {
+              duration: 6000,
+            });
+          }
+        })
+        .catch(() => {});
+    }, 3000);
+
+    return () => window.clearTimeout(timer);
   }, [userRole]);
 
   // Client-side route guard for non-admin roles
