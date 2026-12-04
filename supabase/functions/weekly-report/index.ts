@@ -127,6 +127,16 @@ function getDateRange(startDate: string, endDate: string): string[] {
 // HTML Email Templates (Responsive, modern, matching Mill Management design)
 // ==============================================================================
 
+const DAYS_BN: Record<string, string> = {
+  Sunday: "রবিবার",
+  Monday: "সোমবার",
+  Tuesday: "মঙ্গলবার",
+  Wednesday: "বুধবার",
+  Thursday: "বৃহস্পতিবার",
+  Friday: "শুক্রবার",
+  Saturday: "শনিবার",
+};
+
 function renderMemberEmailHtml(params: {
   appName: string;
   memberName: string;
@@ -168,13 +178,14 @@ function renderMemberEmailHtml(params: {
     .map((row) => {
       const isFri = row.dayName === "Friday";
       const highlightBg = isFri ? "#f8fafc" : "#ffffff";
+      const dayBn = DAYS_BN[row.dayName] || row.dayName;
       return `
         <tr style="background-color: ${highlightBg}; border-bottom: 1px solid #f1f5f9;">
           <td style="padding: 10px 12px; font-size: 13px; color: #1e293b; font-weight: 500;">
             ${formatReadableDate(row.date)}
             ${isFri ? '<span style="font-size: 10px; background-color: #fef3c7; color: #92400e; padding: 2px 6px; border-radius: 4px; margin-left: 4px;">Friday</span>' : ""}
           </td>
-          <td style="padding: 10px 12px; font-size: 13px; color: #64748b;">${row.dayName}</td>
+          <td style="padding: 10px 12px; font-size: 13px; color: #64748b;">${dayBn} (${row.dayName})</td>
           <td style="padding: 10px 12px; font-size: 13px; color: #1e293b; text-align: center;">${row.lunch > 0 ? row.lunch : "-"}</td>
           <td style="padding: 10px 12px; font-size: 13px; color: #1e293b; text-align: center;">${isFri ? '<span style="color:#94a3b8; font-size:11px;">Closed</span>' : row.dinner > 0 ? row.dinner : "-"}</td>
           <td style="padding: 10px 12px; font-size: 13px; color: #0f172a; text-align: center; font-weight: 600;">${row.totalMeals}</td>
@@ -215,10 +226,7 @@ function renderMemberEmailHtml(params: {
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #f8fafc; padding: 24px 12px;">
     <tr>
       <td align="center">
-        <!-- Main Card Container -->
-        <table role="presentation" width="100%" style="max-width: 600px; background-color: #ffffff; border-radius: 12px; overflow: hidden; border: 1px solid #e2e8f0; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);">
-          
-          <!-- Header Banner -->
+        <table role="presentation" width="100%" style="max-width: 620px; background-color: #ffffff; border-radius: 12px; overflow: hidden; border: 1px solid #e2e8f0; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);">
           <tr>
             <td style="background-color: #0f172a; padding: 24px; text-align: left; border-bottom: 3px solid #059669;">
               <table width="100%" cellspacing="0" cellpadding="0">
@@ -227,13 +235,13 @@ function renderMemberEmailHtml(params: {
                     <h1 style="margin: 0; font-size: 20px; font-weight: 700; color: #ffffff; letter-spacing: -0.025em;">
                       ${params.appName}
                     </h1>
-                    <p style="margin: 4px 0 0 0; font-size: 12px; color: #94a3b8;">
-                      সাপ্তাহিক মিল ও ব্যালেন্স বিবরণী (Weekly Member Statement)
+                    <p style="margin: 4px 0 0 0; font-size: 13px; color: #94a3b8;">
+                      সাপ্তাহিক হিসাব: ${formatReadableDate(params.startDate)} থেকে ${formatReadableDate(params.endDate)}
                     </p>
                   </td>
                   <td align="right">
                     <span style="display: inline-block; background-color: #059669; color: #ffffff; font-size: 11px; font-weight: 600; padding: 4px 10px; border-radius: 9999px;">
-                      Active Cycle
+                      Verified Statement
                     </span>
                   </td>
                 </tr>
@@ -241,10 +249,9 @@ function renderMemberEmailHtml(params: {
             </td>
           </tr>
 
-          <!-- Personal Greeting & Statement Period -->
           <tr>
             <td style="padding: 24px 24px 12px 24px;">
-              <p style="margin: 0 0 6px 0; font-size: 15px; color: #475569;">
+              <p style="margin: 0 0 6px 0; font-size: 16px; color: #1e293b;">
                 আসসালামু আলাইকুম, <strong>${params.memberName}</strong>
               </p>
               <p style="margin: 0; font-size: 13px; color: #64748b;">
@@ -253,7 +260,6 @@ function renderMemberEmailHtml(params: {
             </td>
           </tr>
 
-          <!-- Primary Balance Card (High Visibility) -->
           <tr>
             <td style="padding: 12px 24px;">
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: ${balanceBg}; border: 1.5px solid ${balanceBorder}; border-radius: 10px; padding: 18px;">
@@ -265,15 +271,15 @@ function renderMemberEmailHtml(params: {
                     <div style="font-size: 30px; font-weight: 900; color: ${balanceColor}; margin: 4px 0 2px 0;">
                       ${formatBDT(params.currentBalance)}
                     </div>
-                    <span style="font-size: 12px; font-weight: 600; color: ${balanceColor};">
+                    <span style="font-size: 12px; font-weight: 700; color: ${balanceColor};">
                       ${balanceBadgeText}
                     </span>
                   </td>
                   <td align="right" style="vertical-align: middle;">
-                    <div style="font-size: 11px; color: #64748b; line-height: 1.4; text-align: right;">
+                    <div style="font-size: 11px; color: #64748b; line-height: 1.6; text-align: right;">
                       পূর্বের ব্যালেন্স: <strong style="color: ${openingColor};">${formatBDT(params.openingBalance)}</strong><br>
-                      আজীবনের মোট জমা: <strong>${formatBDT(params.lifetimeDeposits)}</strong><br>
-                      আজীবনের মিল খরচ: <strong>${formatBDT(params.lifetimeCost)}</strong>
+                      এ সপ্তাহের মিল খরচ: <strong style="color: #e11d48;">-${formatBDT(params.totalWeeklyCost)}</strong><br>
+                      এ সপ্তাহের জমা: <strong style="color: #059669;">+${formatBDT(params.weeklyDeposit)}</strong>
                     </div>
                   </td>
                 </tr>
@@ -281,45 +287,43 @@ function renderMemberEmailHtml(params: {
             </td>
           </tr>
 
-          <!-- 4-Card KPI Metric Grid -->
           <tr>
             <td style="padding: 8px 24px 16px 24px;">
-              <table role="presentation" width="100%" cellspacing="6" cellpadding="0">
+              <table role="presentation" width="100%" cellspacing="8" cellpadding="0">
                 <tr>
-                  <td width="25%" style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px; text-align: center;">
-                    <span style="font-size: 10px; color: #64748b; font-weight: 600; text-transform: uppercase;">পূর্বের ব্যালেন্স</span>
-                    <div style="font-size: 15px; font-weight: 800; color: ${openingColor}; margin-top: 4px;">
+                  <td width="25%" style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; text-align: center;">
+                    <span style="font-size: 10px; color: #64748b; font-weight: 600; text-transform: uppercase;">১. পূর্বের ব্যালেন্স</span>
+                    <div style="font-size: 16px; font-weight: 800; color: ${openingColor}; margin-top: 4px;">
                       ${formatBDT(params.openingBalance)}
                     </div>
-                    <span style="font-size: 9px; color: #94a3b8;">Opening</span>
+                    <span style="font-size: 10px; color: #94a3b8;">${isOpeningAdvance ? "অগ্রিম জমা" : "পূর্বের বকেয়া"}</span>
                   </td>
-                  <td width="25%" style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px; text-align: center;">
-                    <span style="font-size: 10px; color: #64748b; font-weight: 600; text-transform: uppercase;">এ সপ্তাহের মিল</span>
+                  <td width="25%" style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; text-align: center;">
+                    <span style="font-size: 10px; color: #64748b; font-weight: 600; text-transform: uppercase;">২. এ সপ্তাহের মিল</span>
                     <div style="font-size: 16px; font-weight: 800; color: #0f172a; margin-top: 4px;">
-                      ${params.totalWeeklyMeals}
+                      ${params.totalWeeklyMeals} টি
                     </div>
-                    <span style="font-size: 9px; color: #94a3b8;">Meals</span>
+                    <span style="font-size: 10px; color: #94a3b8;">খরচ: ${formatBDT(params.totalWeeklyCost)}</span>
                   </td>
-                  <td width="25%" style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px; text-align: center;">
-                    <span style="font-size: 10px; color: #64748b; font-weight: 600; text-transform: uppercase;">এ সপ্তাহের খরচ</span>
-                    <div style="font-size: 16px; font-weight: 800; color: #e11d48; margin-top: 4px;">
-                      ${formatBDT(params.totalWeeklyCost)}
-                    </div>
-                    <span style="font-size: 9px; color: #94a3b8;">Expense</span>
-                  </td>
-                  <td width="25%" style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px; text-align: center;">
-                    <span style="font-size: 10px; color: #64748b; font-weight: 600; text-transform: uppercase;">এ সপ্তাহের জমা</span>
+                  <td width="25%" style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; text-align: center;">
+                    <span style="font-size: 10px; color: #64748b; font-weight: 600; text-transform: uppercase;">৩. এ সপ্তাহের জমা</span>
                     <div style="font-size: 16px; font-weight: 800; color: #059669; margin-top: 4px;">
                       +${formatBDT(params.weeklyDeposit)}
                     </div>
-                    <span style="font-size: 9px; color: #94a3b8;">Deposit</span>
+                    <span style="font-size: 10px; color: #94a3b8;">${depositsList.length} টি পেমেন্ট</span>
+                  </td>
+                  <td width="25%" style="background-color: ${balanceBg}; border: 1px solid ${balanceBorder}; border-radius: 8px; padding: 12px; text-align: center;">
+                    <span style="font-size: 10px; color: ${balanceColor}; font-weight: 700; text-transform: uppercase;">৪. নতুন ব্যালেন্স</span>
+                    <div style="font-size: 16px; font-weight: 800; color: ${balanceColor}; margin-top: 4px;">
+                      ${formatBDT(params.currentBalance)}
+                    </div>
+                    <span style="font-size: 10px; color: ${balanceColor};">${isAdvance ? "Advance" : "Due"}</span>
                   </td>
                 </tr>
               </table>
             </td>
           </tr>
 
-          <!-- Daily Meal Breakdown Table -->
           <tr>
             <td style="padding: 8px 24px;">
               <h3 style="margin: 0 0 10px 0; font-size: 14px; font-weight: 700; color: #0f172a;">
@@ -333,7 +337,7 @@ function renderMemberEmailHtml(params: {
                     <th style="padding: 10px 12px; font-size: 11px; font-weight: 700; color: #475569; text-transform: uppercase; text-align: center;">দুপুর</th>
                     <th style="padding: 10px 12px; font-size: 11px; font-weight: 700; color: #475569; text-transform: uppercase; text-align: center;">রাত</th>
                     <th style="padding: 10px 12px; font-size: 11px; font-weight: 700; color: #475569; text-transform: uppercase; text-align: center;">মোট মিল</th>
-                    <th style="padding: 10px 12px; font-size: 11px; font-weight: 700; color: #475569; text-transform: uppercase; text-align: right;">খরচ (BDT)</th>
+                    <th style="padding: 10px 12px; font-size: 11px; font-weight: 700; color: #475569; text-transform: uppercase; text-align: right;">খরচ</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -350,7 +354,6 @@ function renderMemberEmailHtml(params: {
             </td>
           </tr>
 
-          <!-- Payment & Deposit History Table -->
           <tr>
             <td style="padding: 16px 24px 8px 24px;">
               <h3 style="margin: 0 0 10px 0; font-size: 14px; font-weight: 700; color: #0f172a;">
@@ -358,24 +361,24 @@ function renderMemberEmailHtml(params: {
               </h3>
               ${
                 depositsList.length === 0
-                  ? `<div style="background-color: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 8px; padding: 14px; text-align: center; color: #64748b; font-size: 12px;">
-                      এই সপ্তাহে কোনো নগদ জমা নেই (No payments recorded in this weekly cycle).
+                  ? `<div style="background-color: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 8px; padding: 12px; text-align: center; color: #64748b; font-size: 12px;">
+                      ℹ️ এই সময়কালে কোনো নগদ জমা বা পেমেন্ট রেকর্ড নেই (No payments recorded in this period)।
                     </div>`
                   : `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse: collapse; border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden;">
                       <thead>
                         <tr style="background-color: #f1f5f9; text-align: left;">
-                          <th style="padding: 10px 12px; font-size: 11px; font-weight: 700; color: #475569; text-transform: uppercase;">জমার তারিখ</th>
-                          <th style="padding: 10px 12px; font-size: 11px; font-weight: 700; color: #475569; text-transform: uppercase;">বিবরণ</th>
-                          <th style="padding: 10px 12px; font-size: 11px; font-weight: 700; color: #475569; text-transform: uppercase; text-align: right;">পরিমাণ (BDT)</th>
+                          <th style="padding: 10px 12px; font-size: 11px; font-weight: 700; color: #475569; text-transform: uppercase;">তারিখ (Date)</th>
+                          <th style="padding: 10px 12px; font-size: 11px; font-weight: 700; color: #475569; text-transform: uppercase;">বিবরণ / নোট (Note)</th>
+                          <th style="padding: 10px 12px; font-size: 11px; font-weight: 700; color: #475569; text-transform: uppercase; text-align: right;">জমা (Amount)</th>
                         </tr>
                       </thead>
                       <tbody>
                         ${depositsRowsHtml}
                       </tbody>
                       <tfoot>
-                        <tr style="background-color: #f8fafc; font-weight: 700; border-top: 2px solid #e2e8f0;">
-                          <td colspan="2" style="padding: 10px 12px; font-size: 13px; color: #0f172a;">মোট জমা (Total Deposited)</td>
-                          <td style="padding: 10px 12px; font-size: 13px; color: #059669; text-align: right; font-weight: 800;">+${formatBDT(params.weeklyDeposit)}</td>
+                        <tr style="background-color: #ecfdf5; font-weight: 700; border-top: 2px solid #a7f3d0;">
+                          <td colspan="2" style="padding: 10px 12px; font-size: 13px; color: #065f46;">এ সপ্তাহের মোট জমা (Total Deposited)</td>
+                          <td style="padding: 10px 12px; font-size: 13px; color: #059669; text-align: right;">+${formatBDT(params.weeklyDeposit)}</td>
                         </tr>
                       </tfoot>
                     </table>`
@@ -383,47 +386,33 @@ function renderMemberEmailHtml(params: {
             </td>
           </tr>
 
-          <!-- Financial Reconciliation Breakdown -->
           <tr>
-            <td style="padding: 16px 24px;">
+            <td style="padding: 16px 24px 20px 24px;">
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 8px; padding: 14px;">
                 <tr>
-                  <td style="font-size: 12px; color: #64748b; line-height: 1.6;">
+                  <td style="font-size: 12px; color: #64748b; line-height: 1.7;">
                     <strong>হিসাব সমন্বয় সূত্র (Reconciliation Formula):</strong><br>
-                    পূর্বের ব্যালেন্স (${formatBDT(params.openingBalance)}) + এ সপ্তাহের জমা (+${formatBDT(params.weeklyDeposit)}) - মিল খরচ (-${formatBDT(params.totalWeeklyCost)}) = বর্তমান নিট ব্যালেন্স (<span style="color: ${balanceColor}; font-weight: 800;">${formatBDT(params.currentBalance)}</span>).
+                    পূর্বের ব্যালেন্স (<span style="color: ${openingColor}; font-weight: 700;">${formatBDT(params.openingBalance)}</span>)
+                    + এ সপ্তাহের জমা (<span style="color: #059669; font-weight: 700;">+${formatBDT(params.weeklyDeposit)}</span>)
+                    - এ সপ্তাহের মিল খরচ (<span style="color: #e11d48; font-weight: 700;">-${formatBDT(params.totalWeeklyCost)}</span>)
+                    = বর্তমান নিট ব্যালেন্স (<span style="color: ${balanceColor}; font-weight: 800; font-size: 13px;">${formatBDT(params.currentBalance)}</span>).
                   </td>
                 </tr>
               </table>
             </td>
           </tr>
 
-          <!-- Footer Notice -->
           <tr>
             <td style="background-color: #f8fafc; padding: 20px 24px; border-top: 1px solid #e2e8f0; text-align: center;">
               <p style="margin: 0; font-size: 11px; color: #64748b; line-height: 1.5;">
-                This is an automated weekly report from <strong>${params.appName}</strong>.<br>
-                For any meal adjustments or questions, please contact the Mill Administrator.
+                This is an official meal statement from <strong>${params.appName}</strong>.<br>
+                For any meal adjustments or questions, please contact the Mess Manager.
               </p>
               <p style="margin: 8px 0 0 0; font-size: 10px; color: #94a3b8;">
-                Generated at: ${new Date().toUTCString()} (Bangladesh Asia/Dhaka Timezone)
+                Dispatched at: ${new Date().toLocaleString("en-GB", { timeZone: "Asia/Dhaka" })} (Bangladesh Time)
               </p>
             </td>
           </tr>
-
-        </table>
-      </td>
-    </tr>
-  </table>
-</body>
-</html>
-  `;
-}
-              <p style="margin: 8px 0 0 0; font-size: 10px; color: #94a3b8;">
-                Generated at: ${new Date().toUTCString()} (Bangladesh Asia/Dhaka Timezone)
-              </p>
-            </td>
-          </tr>
-
         </table>
       </td>
     </tr>
@@ -781,7 +770,7 @@ serve(async (req: Request) => {
       }));
 
       const sampleMemberHtml = renderMemberEmailHtml({
-        appName: "Mill Manager [TEST PREVIEW]",
+        appName: "Mealora [TEST PREVIEW]",
         memberName: "Administrator Preview",
         startDate,
         endDate,
@@ -789,9 +778,17 @@ serve(async (req: Request) => {
         totalWeeklyMeals: 13,
         totalWeeklyCost: 840,
         weeklyDeposit: 1000,
+        openingBalance: 420,
+        weeklyDepositsList: [
+          {
+            date: startDate,
+            amount: 1000,
+            note: "Sample Deposit",
+          },
+        ],
         lifetimeDeposits: 5000,
         lifetimeCost: 4200,
-        currentBalance: 800,
+        currentBalance: 580,
       });
 
       const sampleGroupHtml = renderGroupLedgerViewerEmailHtml({
@@ -1066,8 +1063,10 @@ serve(async (req: Request) => {
         is_duplicate: isDuplicate,
         metadata: {
           is_weekly_batch: true,
+          is_manual: isManualRun,
           totalWeeklyMeals,
           totalWeeklyCost,
+          openingBalance,
           currentBalance,
         },
       });
@@ -1178,6 +1177,7 @@ serve(async (req: Request) => {
         is_duplicate: isDuplicate,
         metadata: {
           is_weekly_batch: true,
+          is_manual: isManualRun,
           totalPeriodMeals,
           totalPeriodCost,
           currentGroupBalance,

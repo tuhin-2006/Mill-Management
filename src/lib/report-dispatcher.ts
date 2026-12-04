@@ -57,10 +57,40 @@ export function getDateRange(startDate: string, endDate: string): string[] {
 export interface DispatchOptions {
   force?: boolean;
   isManual?: boolean;
+  skipAlreadySentSinceIso?: string;
   periodStartDate?: string;
   periodEndDate?: string;
   targetMemberId?: string;
   supabaseClient?: SupabaseClient;
+}
+
+async function fetchAlreadySentAutoRecipients(
+  supabase: SupabaseClient,
+  sinceIso: string
+): Promise<{ emails: Set<string>; memberIds: Set<string> }> {
+  const { data: logs } = await supabase
+    .from("email_logs")
+    .select("recipient_email, member_id, metadata")
+    .eq("status", "sent")
+    .gte("created_at", sinceIso);
+
+  const emails = new Set<string>();
+  const memberIds = new Set<string>();
+
+  for (const log of logs || []) {
+    const meta = log.metadata as {
+      is_weekly_batch?: boolean;
+      is_on_demand_single?: boolean;
+      is_manual?: boolean;
+    } | null;
+    if (!meta || meta.is_on_demand_single || meta.is_weekly_batch !== true || meta.is_manual === true) {
+      continue;
+    }
+    if (log.recipient_email) emails.add(log.recipient_email.toLowerCase().trim());
+    if (log.member_id) memberIds.add(log.member_id);
+  }
+
+  return { emails, memberIds };
 }
 
 export interface DispatchMemberResult {
@@ -134,11 +164,14 @@ export async function executeWeeklyReportDispatch(
   const datesInRange = getDateRange(startDate, endDate);
 
   // 3. Load all required data in parallel
-  const [membersRes, mealsRes, depositsRes, adjustmentsRes] = await Promise.all([
+  const [membersRes, mealsRes, depositsRes, adjustmentsRes, alreadySent] = await Promise.all([
     supabase.from("members").select("*").order("name", { ascending: true }),
     supabase.from("meal_entries").select("*"),
     supabase.from("deposits").select("*"),
     supabase.from("adjustments").select("*"),
+    options.skipAlreadySentSinceIso && !isForce
+      ? fetchAlreadySentAutoRecipients(supabase, options.skipAlreadySentSinceIso)
+      : Promise.resolve({ emails: new Set<string>(), memberIds: new Set<string>() }),
   ]);
 
   if (membersRes.error) {
@@ -171,16 +204,31 @@ export async function executeWeeklyReportDispatch(
   let skippedCount = 0;
   let failedCount = 0;
 
-  // 4. Process each individual member statement (Always dispatch as requested)
+  // 4. Process each individual member statement
   for (const member of targetMembers) {
     const memberEmail = member.email.trim();
+    if (
+      !isForce &&
+      (alreadySent.emails.has(memberEmail.toLowerCase()) || alreadySent.memberIds.has(member.id))
+    ) {
+      skippedCount++;
+      details.push({
+        recipient: memberEmail,
+        name: member.name,
+        type: "member",
+        status: "skipped_duplicate",
+      });
+      continue;
+    }
 
     const memberMeals = meals.filter((m) => m.member_id === member.id);
     const memberDeposits = deposits.filter((d) => d.member_id === member.id);
     const memberAdjustments = adjustments.filter((a) => a.member_id === member.id);
 
-    // Initial starting balance from adjustments table
-    const initialBal = memberAdjustments.reduce((acc, a) => acc + a.amount, 0);
+    // Initial starting balance from adjustments table up to period endDate
+    const initialBal = memberAdjustments
+      .filter((a) => !endDate || a.adjustment_date <= endDate)
+      .reduce((acc, a) => acc + a.amount, 0);
 
     // Previous activity strictly BEFORE startDate
     const prevMealsCost = memberMeals
@@ -363,9 +411,18 @@ export async function executeWeeklyReportDispatch(
 
   // 5. Process Group Ledger Viewer Aggregate Report
   const viewerEmail = (settings.group_ledger_viewer_email || "").trim();
-  if (viewerEmail) {
-    // Calculate group daily breakdown
-    const dailyGroupBreakdown: GroupLedgerDailyItem[] = datesInRange.map((date) => {
+  if (!options.targetMemberId && viewerEmail) {
+    if (!isForce && alreadySent.emails.has(viewerEmail.toLowerCase())) {
+      skippedCount++;
+      details.push({
+        recipient: viewerEmail,
+        name: "Group Ledger Viewer",
+        type: "group_viewer",
+        status: "skipped_duplicate",
+      });
+    } else {
+      // Calculate group daily breakdown
+      const dailyGroupBreakdown: GroupLedgerDailyItem[] = datesInRange.map((date) => {
         const dayMeals = meals.filter((m) => m.meal_date === date && m.quantity > 0);
         let lunchCount = 0;
         let dinnerCount = 0;
@@ -439,7 +496,7 @@ export async function executeWeeklyReportDispatch(
         lifetimeCost: totalGroupLifetimeCost,
         initialBalance: totalGroupLifetimeAdjustments,
         currentGroupBalance,
-        activeMembersCount: targetMembers.length,
+        activeMembersCount: allMembers.filter((m) => m.status === "active").length,
         periodDepositsList,
       };
 
@@ -474,6 +531,7 @@ export async function executeWeeklyReportDispatch(
           error_message: isSent ? null : JSON.stringify(gasData),
           metadata: {
             is_weekly_batch: true,
+            is_manual: isManual,
             initialBalance: totalGroupLifetimeAdjustments,
             currentGroupBalance,
             totalPeriodMeals: totalGroupPeriodMeals,
@@ -514,8 +572,12 @@ export async function executeWeeklyReportDispatch(
         });
       }
     }
+  }
 
-  let message = `Report dispatch completed: ${sentCount} sent, ${failedCount} failed.`;
+  let message =
+    skippedCount > 0
+      ? `Report dispatch completed: ${sentCount} sent, ${skippedCount} skipped, ${failedCount} failed.`
+      : `Report dispatch completed: ${sentCount} sent, ${failedCount} failed.`;
   if (sentCount > 0) {
     message += " Delivered via Gmail MailApp.";
   }

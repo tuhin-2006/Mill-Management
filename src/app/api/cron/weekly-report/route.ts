@@ -1,10 +1,117 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { executeWeeklyReportDispatch, getWeeklyPeriod } from "@/lib/report-dispatcher";
+import { executeWeeklyReportDispatch, getDateRange, getWeeklyPeriod } from "@/lib/report-dispatcher";
+import { acquireWeeklyCronLock, completeWeeklyCronLock, releaseWeeklyCronLock } from "@/lib/cron-lock";
+import {
+  formatReadableDate,
+  getDayName,
+  renderGroupLedgerViewerEmailHtml,
+  renderGroupLedgerViewerEmailText,
+  renderMemberStatementHtml,
+  renderMemberStatementText,
+} from "@/lib/email-statement";
+import { getTodayInDhaka } from "@/lib/date";
 import { purgeExpiredTrashItems } from "@/lib/trash";
+
+export const dynamic = "force-dynamic";
 
 const REPORT_SHARED_SECRET =
   process.env.REPORT_SHARED_SECRET || "mill_sec_9e21a4f08c3d7b6a12e5f804";
+
+function buildTestPreviewReports(targetEmail: string) {
+  const { startDate, endDate } = getWeeklyPeriod(getTodayInDhaka());
+  const days = getDateRange(startDate, endDate);
+
+  const dailyBreakdown = days.map((date) => {
+    const dayName = getDayName(date);
+    const isFri = dayName === "Friday";
+    return {
+      date,
+      dayName,
+      lunch: 1,
+      dinner: isFri ? 0 : 1,
+      totalMeals: isFri ? 1 : 2,
+      cost: 120,
+    };
+  });
+
+  const totalPeriodMeals = dailyBreakdown.reduce((acc, d) => acc + d.totalMeals, 0);
+  const totalPeriodCost = dailyBreakdown.reduce((acc, d) => acc + d.cost, 0);
+
+  const memberParams = {
+    periodType: "week" as const,
+    periodTitle: "সাপ্তাহিক মিল ও ব্যালেন্স বিবরণী [টেস্ট]",
+    periodSubtitle: `সাপ্তাহিক হিসাব: ${formatReadableDate(startDate)} থেকে ${formatReadableDate(endDate)}`,
+    startDate,
+    endDate,
+    memberName: "Administrator Preview",
+    recipientEmail: targetEmail,
+    dailyBreakdown,
+    totalPeriodMeals,
+    totalPeriodCost,
+    totalPeriodDeposits: 1000,
+    openingBalance: 420,
+    periodDepositsList: [
+      {
+        date: startDate,
+        amount: 1000,
+        note: "নমুনা জমা (Sample Deposit)",
+      },
+    ],
+    initialBalance: 420,
+    lifetimeDeposits: 5000,
+    lifetimeCost: 4200,
+    currentBalance: 420 + 1000 - totalPeriodCost,
+    appName: "Mealora [TEST PREVIEW]",
+  };
+
+  const groupParams = {
+    appName: "Mealora [TEST PREVIEW]",
+    startDate,
+    endDate,
+    dailyGroupBreakdown: dailyBreakdown.map((d) => ({
+      date: d.date,
+      dayName: d.dayName,
+      lunchCount: 4,
+      dinnerCount: d.dayName === "Friday" ? 0 : 4,
+      totalMeals: d.dayName === "Friday" ? 4 : 8,
+      totalCost: 480,
+    })),
+    totalPeriodMeals: totalPeriodMeals * 4,
+    totalPeriodLunch: 28,
+    totalPeriodDinner: 24,
+    totalPeriodCost: totalPeriodCost * 4,
+    totalPeriodDeposits: 4000,
+    lifetimeDeposits: 20000,
+    lifetimeCost: 16800,
+    initialBalance: 0,
+    currentGroupBalance: 3200,
+    activeMembersCount: 4,
+    periodDepositsList: [],
+  };
+
+  return {
+    period: { startDate, endDate },
+    reports: [
+      {
+        recipient_type: "test",
+        recipient_email: targetEmail,
+        member_name: "Test Member Preview",
+        subject: `[TEST] Mealora Weekly Statement: ${formatReadableDate(startDate)} - ${formatReadableDate(endDate)}`,
+        textBody: renderMemberStatementText(memberParams),
+        htmlBody: renderMemberStatementHtml(memberParams),
+      },
+      {
+        recipient_type: "test",
+        recipient_email: targetEmail,
+        member_name: "Test Group Ledger Preview",
+        subject: `[TEST] Mealora Group Ledger: ${formatReadableDate(startDate)} - ${formatReadableDate(endDate)}`,
+        textBody: renderGroupLedgerViewerEmailText(groupParams),
+        htmlBody: renderGroupLedgerViewerEmailHtml(groupParams),
+      },
+    ],
+  };
+}
 
 async function handleCron(req: Request) {
   try {
@@ -18,6 +125,7 @@ async function handleCron(req: Request) {
 
     const isSecretAuthorized = providedSecret === REPORT_SHARED_SECRET;
     const isForce = searchParams.get("force") === "true";
+    const mode = searchParams.get("mode");
 
     // Only allow Vercel Cron or authenticated secret calls
     if (!isVercelCron && !isSecretAuthorized && process.env.NODE_ENV === "production") {
@@ -25,6 +133,21 @@ async function handleCron(req: Request) {
         { error: "Unauthorized: Invalid or missing cron authentication." },
         { status: 401 }
       );
+    }
+
+    // Optional preview mode for Google Apps Script sendTestEmail()
+    if (mode === "test") {
+      if (!isSecretAuthorized && process.env.NODE_ENV === "production") {
+        return NextResponse.json({ error: "Unauthorized test preview call." }, { status: 401 });
+      }
+      const testEmail = (searchParams.get("testEmail") || "admin@mill.local").trim();
+      const preview = buildTestPreviewReports(testEmail);
+      return NextResponse.json({
+        success: true,
+        mode: "test",
+        period: preview.period,
+        reports: preview.reports,
+      });
     }
 
     const supabase = createAdminClient();
@@ -88,6 +211,7 @@ async function handleCron(req: Request) {
     const scheduledTimeInMinutes = scheduledHour * 60 + scheduledMin;
 
     const currentTimeFormatted = `${String(currentHour).padStart(2, "0")}:${String(currentMinute).padStart(2, "0")}`;
+    const currentDateDhaka = `${currentYear}-${String(currentMonth).padStart(2, "0")}-${String(currentDay).padStart(2, "0")}`;
 
     // 3. Day Check (unless force is requested)
     if (!isForce && currentDayName.toLowerCase() !== scheduledDay.toLowerCase()) {
@@ -110,24 +234,41 @@ async function handleCron(req: Request) {
       });
     }
 
-    // 5. Check if today's scheduled weekly batch dispatch has already run on or after scheduled time
-    // Convert today's scheduled Dhaka time to UTC ISO string
+    // 5. Check if today's scheduled weekly batch dispatch has already run
     // Asia/Dhaka is UTC+6
-    const scheduledUtcMs = Date.UTC(currentYear, currentMonth - 1, currentDay, scheduledHour - 6, scheduledMin, 0);
-    const scheduledIsoString = new Date(scheduledUtcMs).toISOString();
+    const todayStartDhakaIso = new Date(
+      Date.UTC(currentYear, currentMonth - 1, currentDay, -6, 0, 0)
+    ).toISOString();
+    const scheduledUtcMs = Date.UTC(
+      currentYear,
+      currentMonth - 1,
+      currentDay,
+      scheduledHour - 6,
+      scheduledMin,
+      0
+    );
 
     const { data: recentLogs } = await supabase
       .from("email_logs")
       .select("id, recipient_email, recipient_type, status, created_at, metadata")
       .eq("status", "sent")
-      .gte("created_at", scheduledIsoString);
+      .gte("created_at", todayStartDhakaIso);
 
-    // Only count automated weekly batch runs (do NOT block on single on-demand statements)
+    // Block duplicate automated sends on the same day, while ignoring single on-demand statements
+    // and morning manual dispatches before the scheduled time.
     const alreadyDispatchedToday = (recentLogs || []).filter((log) => {
-      const meta = log.metadata as { is_weekly_batch?: boolean; is_on_demand_single?: boolean } | null;
-      if (!meta) return false;
-      if (meta.is_on_demand_single) return false;
-      return meta.is_weekly_batch === true;
+      const meta = log.metadata as {
+        is_weekly_batch?: boolean;
+        is_on_demand_single?: boolean;
+        is_manual?: boolean;
+      } | null;
+      if (!meta || meta.is_on_demand_single || meta.is_weekly_batch !== true) {
+        return false;
+      }
+      if (meta.is_manual !== true) {
+        return true;
+      }
+      return new Date(log.created_at).getTime() >= scheduledUtcMs;
     });
 
     if (!isForce && alreadyDispatchedToday.length > 0) {
@@ -141,24 +282,53 @@ async function handleCron(req: Request) {
       });
     }
 
-    // 6. Time has arrived and today's schedule has not been dispatched yet -> DISPATCH!
-    const result = await executeWeeklyReportDispatch({
-      force: true, // Always dispatch to all members regardless of previous week logs
-      isManual: false,
-      supabaseClient: supabase,
-    });
+    // 6. Acquire atomic distributed lock so concurrent cron callers cannot double-send
+    const lock = isForce ? null : await acquireWeeklyCronLock(supabase, currentDateDhaka);
+    if (lock && !lock.acquired) {
+      const status =
+        lock.reason === "already_completed" ? "already_completed_today" : "already_in_progress";
+      return NextResponse.json({
+        status,
+        message:
+          lock.reason === "already_completed"
+            ? `Today's scheduled weekly report for ${scheduledDay} was already completed.`
+            : "Weekly report dispatch is currently in progress from another trigger.",
+        scheduledDay,
+        scheduledTime: scheduledTimeStr,
+        currentTimeDhaka: currentTimeFormatted,
+      });
+    }
 
-    return NextResponse.json({
-      status: "dispatched",
-      message: result.message,
-      sentCount: result.sentCount,
-      skippedCount: result.skippedCount,
-      failedCount: result.failedCount,
-      period: result.period,
-      scheduledTime: scheduledTimeStr,
-      dispatchedAtDhaka: currentTimeFormatted,
-      details: result.details,
-    });
+    // 7. Time has arrived and lock is held -> DISPATCH!
+    try {
+      const result = await executeWeeklyReportDispatch({
+        force: isForce,
+        isManual: false,
+        skipAlreadySentSinceIso: isForce ? undefined : todayStartDhakaIso,
+        supabaseClient: supabase,
+      });
+
+      if (lock) {
+        await completeWeeklyCronLock(supabase, lock.lockPath, lock.acquiredAt, result.sentCount);
+      }
+
+      return NextResponse.json({
+        status: "dispatched",
+        message: result.message,
+        sentCount: result.sentCount,
+        skippedCount: result.skippedCount,
+        failedCount: result.failedCount,
+        period: result.period,
+        scheduledTime: scheduledTimeStr,
+        dispatchedAtDhaka: currentTimeFormatted,
+        details: result.details,
+      });
+    } catch (dispatchErr) {
+      if (lock) {
+        await releaseWeeklyCronLock(supabase, lock.lockPath);
+      }
+      throw dispatchErr;
+    }
   } catch (err: unknown) {
     const errorMsg = err instanceof Error ? err.message : "Internal cron error";
     return NextResponse.json({ error: errorMsg }, { status: 500 });

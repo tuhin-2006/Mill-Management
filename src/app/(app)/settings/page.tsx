@@ -5,7 +5,6 @@ import {
   Save,
   KeyRound,
   DollarSign,
-  ShieldAlert,
   Info,
   Mail,
   Clock,
@@ -14,9 +13,24 @@ import {
   UserCheck,
   ShieldCheck,
   Send,
+  Copy,
+  Check,
+  UserPlus,
+  Trash2,
+  Edit2,
+  Sparkles,
+  X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import { getSettings, updateSettings, getCachedItem, setToCache } from "@/lib/services";
+import {
+  getSettings,
+  updateSettings,
+  getCachedItem,
+  setToCache,
+  getAdminViewerCredentials,
+  invalidateCache,
+  AdminCredentialInfo,
+} from "@/lib/services";
 import { Settings } from "@/types";
 import { formatTime12Hour } from "@/lib/date";
 import { PageHeader } from "@/components/layout/page-header";
@@ -59,13 +73,30 @@ export default function SettingsPage() {
   );
   const [isSavingViewerReportEmail, setIsSavingViewerReportEmail] = React.useState(false);
 
-  // 2. Separate: Viewer Login Account Credentials (ওয়েবসাইটে লগইন করার ইউজারনেম ও পাসওয়ার্ড)
-  const [viewerLoginUsername, setViewerLoginUsername] = React.useState(
-    () => getCachedItem<string>("viewer_profile_email") || "viewer@mill.local"
+  // 2. Separate: Viewer Login Accounts Credentials (ওয়েবসাইটে লগইন করার ইউজারনেম ও পাসওয়ার্ড)
+  const [viewerAccounts, setViewerAccounts] = React.useState<AdminCredentialInfo[]>(
+    () => getCachedItem<AdminCredentialInfo[]>("user_credentials_viewers") || []
   );
-  const [viewerLoginPassword, setViewerLoginPassword] = React.useState("");
-  const [showViewerPassword, setShowViewerPassword] = React.useState(false);
+  const [isLoadingViewers, setIsLoadingViewers] = React.useState(
+    () => !getCachedItem<AdminCredentialInfo[]>("user_credentials_viewers")
+  );
+  const [visibleViewerPasswords, setVisibleViewerPasswords] = React.useState<Record<string, boolean>>({});
+  const [copiedViewerKey, setCopiedViewerKey] = React.useState<string | null>(null);
+
+  // Edit existing viewer account state
+  const [editingViewerId, setEditingViewerId] = React.useState<string | null>(null);
+  const [editViewerUsername, setEditViewerUsername] = React.useState("");
+  const [editViewerPassword, setEditViewerPassword] = React.useState("");
+  const [showEditViewerPassword, setShowEditViewerPassword] = React.useState(true);
   const [isUpdatingViewerLogin, setIsUpdatingViewerLogin] = React.useState(false);
+
+  // Add new viewer account state
+  const [isAddingViewer, setIsAddingViewer] = React.useState(false);
+  const [newViewerUsername, setNewViewerUsername] = React.useState("");
+  const [newViewerPassword, setNewViewerPassword] = React.useState("");
+  const [showNewViewerPassword, setShowNewViewerPassword] = React.useState(true);
+  const [isCreatingViewer, setIsCreatingViewer] = React.useState(false);
+  const [deletingViewerId, setDeletingViewerId] = React.useState<string | null>(null);
 
   // 3. Separate: Administrator Account Credentials
   const [adminEmail, setAdminEmail] = React.useState(() => cachedAdmin?.email || "");
@@ -75,15 +106,28 @@ export default function SettingsPage() {
   const [isUpdatingAdmin, setIsUpdatingAdmin] = React.useState(false);
   const [adminUserId, setAdminUserId] = React.useState<string | null>(() => cachedAdmin?.id || null);
 
+  const loadViewerAccounts = React.useCallback(async (forceRefresh = false) => {
+    try {
+      if (forceRefresh) {
+        invalidateCache("user_credentials");
+      }
+      const viewers = await getAdminViewerCredentials();
+      setViewerAccounts(viewers);
+    } catch (err) {
+      console.warn("Failed to load viewer credentials:", err);
+    } finally {
+      setIsLoadingViewers(false);
+    }
+  }, []);
+
   // Load existing settings and accounts
   React.useEffect(() => {
     async function loadData() {
       try {
         const supabase = createClient();
-        const [settingsData, authRes, viewerProfileRes] = await Promise.all([
+        const [settingsData, authRes] = await Promise.all([
           getSettings(supabase),
           supabase.auth.getUser(),
-          supabase.from("profiles").select("email").eq("role", "group_ledger_viewer").limit(1).maybeSingle(),
         ]);
 
         setAppName(settingsData.app_name);
@@ -96,11 +140,6 @@ export default function SettingsPage() {
         setWeeklyReportDay(settingsData.weekly_report_day || "Friday");
         setWeeklyReportTime(settingsData.weekly_report_time || "20:00");
 
-        if (viewerProfileRes.data?.email) {
-          setViewerLoginUsername(viewerProfileRes.data.email);
-          setToCache("viewer_profile_email", viewerProfileRes.data.email);
-        }
-
         if (authRes.data.user) {
           const authInfo = {
             id: authRes.data.user.id,
@@ -112,6 +151,15 @@ export default function SettingsPage() {
         }
       } catch (err: unknown) {
         toast.error("Failed to load settings: " + (err instanceof Error ? err.message : ""));
+      }
+
+      try {
+        const viewers = await getAdminViewerCredentials();
+        setViewerAccounts(viewers);
+      } catch (err) {
+        console.warn("Failed to load viewer credentials:", err);
+      } finally {
+        setIsLoadingViewers(false);
       }
     }
 
@@ -172,14 +220,35 @@ export default function SettingsPage() {
     }
   };
 
-  // 2. Save Group Ledger Viewer Login Username & Password (আলাদা: ওয়েবসাইটে লগইন করার ইউজারনেম ও পাসওয়ার্ড)
+  const handleCopyViewerText = (text: string, key: string) => {
+    navigator.clipboard.writeText(text);
+    setCopiedViewerKey(key);
+    toast.success("Copied to clipboard!");
+    setTimeout(() => setCopiedViewerKey(null), 2000);
+  };
+
+  const generateRandomPassword = () => {
+    return "View" + Math.floor(100000 + Math.random() * 900000) + "!";
+  };
+
+  const handleStartEditViewer = (viewer: AdminCredentialInfo) => {
+    setIsAddingViewer(false);
+    setEditingViewerId(viewer.userId);
+    setEditViewerUsername(viewer.displayUsername || viewer.email);
+    setEditViewerPassword(viewer.displayPassword || "");
+    setShowEditViewerPassword(true);
+  };
+
+  // 2A. Update an existing Group Ledger Viewer Login Username & Password
   const handleUpdateViewerLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!viewerLoginUsername.trim()) {
+    if (!editingViewerId) return;
+    if (!editViewerUsername.trim()) {
       toast.error("Viewer login username / email is required.");
       return;
     }
-    if (viewerLoginPassword && viewerLoginPassword.length < 6) {
+    const trimmedPass = editViewerPassword.trim();
+    if (trimmedPass && trimmedPass.length < 6) {
       toast.error("Password must be at least 6 characters long.");
       return;
     }
@@ -190,8 +259,9 @@ export default function SettingsPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          email: viewerLoginUsername.trim(),
-          password: viewerLoginPassword || undefined,
+          targetUserId: editingViewerId,
+          email: editViewerUsername.trim(),
+          password: trimmedPass || undefined,
           role: "group_ledger_viewer",
         }),
       });
@@ -201,12 +271,86 @@ export default function SettingsPage() {
         throw new Error(data.error || "Failed to update viewer login account.");
       }
 
-      toast.success(`Viewer login account (${viewerLoginUsername}) updated successfully!`);
-      setViewerLoginPassword("");
+      toast.success(`Viewer login account (${data.user?.displayUsername || editViewerUsername}) updated!`);
+      setEditingViewerId(null);
+      setEditViewerPassword("");
+      await loadViewerAccounts(true);
     } catch (err: unknown) {
       toast.error("Failed to update viewer login: " + (err instanceof Error ? err.message : ""));
     } finally {
       setIsUpdatingViewerLogin(false);
+    }
+  };
+
+  // 2B. Create a brand new Viewer Login Account
+  const handleCreateViewerLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newViewerUsername.trim()) {
+      toast.error("Viewer login username / email is required.");
+      return;
+    }
+    const trimmedPass = newViewerPassword.trim();
+    if (trimmedPass.length < 6) {
+      toast.error("Password must be at least 6 characters long.");
+      return;
+    }
+
+    try {
+      setIsCreatingViewer(true);
+      const res = await fetch("/api/admin/provision-user", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: newViewerUsername.trim(),
+          password: trimmedPass,
+          role: "group_ledger_viewer",
+          createOnly: true,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to create viewer account.");
+      }
+
+      toast.success(`New viewer account (${data.user?.displayUsername || newViewerUsername}) created!`);
+      setIsAddingViewer(false);
+      setNewViewerUsername("");
+      setNewViewerPassword("");
+      await loadViewerAccounts(true);
+    } catch (err: unknown) {
+      toast.error("Failed to create viewer account: " + (err instanceof Error ? err.message : ""));
+    } finally {
+      setIsCreatingViewer(false);
+    }
+  };
+
+  // 2C. Delete an extra Viewer Login Account
+  const handleDeleteViewerLogin = async (viewer: AdminCredentialInfo) => {
+    if (!confirm(`Remove viewer login account "${viewer.displayUsername || viewer.email}"?`)) {
+      return;
+    }
+
+    try {
+      setDeletingViewerId(viewer.userId);
+      const res = await fetch(
+        `/api/admin/user-credentials?userId=${encodeURIComponent(viewer.userId)}`,
+        { method: "DELETE" }
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to remove viewer account.");
+      }
+
+      if (editingViewerId === viewer.userId) {
+        setEditingViewerId(null);
+      }
+      toast.success(data.message || "Viewer account removed.");
+      await loadViewerAccounts(true);
+    } catch (err: unknown) {
+      toast.error("Failed to remove viewer: " + (err instanceof Error ? err.message : ""));
+    } finally {
+      setDeletingViewerId(null);
     }
   };
 
@@ -512,71 +656,413 @@ export default function SettingsPage() {
         </Card>
 
         {/* =========================================================================
-            CARD 3: VIEWER LOGIN ACCOUNT (আলাদা: ওয়েবসাইটে লগইন করার ইউজারনেম ও পাসওয়ার্ড)
+            CARD 3: VIEWER LOGIN ACCOUNTS (ওয়েবসাইট লগইন ইউজারনেম ও পাসওয়ার্ড)
             ========================================================================= */}
         <Card>
-          <CardHeader>
-            <CardTitle className="text-base flex items-center gap-2">
-              <UserCheck className="h-4 w-4 text-primary" />
-              <span>Viewer Login Account (ওয়েবসাইট লগইন ইউজারনেম ও পাসওয়ার্ড)</span>
-            </CardTitle>
-            <CardDescription>
-              Set the username/email and password used by the viewer to sign in to the web dashboard.
-            </CardDescription>
+          <CardHeader className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+            <div>
+              <CardTitle className="text-base flex items-center gap-2">
+                <UserCheck className="h-4 w-4 text-primary" />
+                <span>Viewer Login Accounts (ওয়েবসাইট লগইন ইউজারনেম ও পাসওয়ার্ড)</span>
+              </CardTitle>
+              <CardDescription>
+                View saved viewer passwords, edit existing credentials, or add multiple viewer accounts.
+              </CardDescription>
+            </div>
+            <Button
+              type="button"
+              variant={isAddingViewer ? "outline" : "primary"}
+              size="sm"
+              onClick={() => {
+                setEditingViewerId(null);
+                setIsAddingViewer(!isAddingViewer);
+                if (!isAddingViewer) {
+                  setNewViewerUsername("");
+                  setNewViewerPassword(generateRandomPassword());
+                  setShowNewViewerPassword(true);
+                }
+              }}
+              className="gap-1.5 text-xs shrink-0 h-8"
+            >
+              {isAddingViewer ? (
+                <>
+                  <X className="h-3.5 w-3.5" />
+                  <span>Cancel</span>
+                </>
+              ) : (
+                <>
+                  <UserPlus className="h-3.5 w-3.5" />
+                  <span>+ Add Viewer Account</span>
+                </>
+              )}
+            </Button>
           </CardHeader>
-          <CardContent>
-            <form onSubmit={handleUpdateViewerLogin} className="space-y-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="viewer-login-username">Login Username / Email</Label>
-                <Input
-                  id="viewer-login-username"
-                  type="email"
-                  placeholder="e.g. viewer@mill.local"
-                  value={viewerLoginUsername}
-                  onChange={(e) => setViewerLoginUsername(e.target.value)}
-                  required
-                />
-                <p className="text-[11px] text-muted-foreground">
-                  The login identifier used on the login screen.
-                </p>
-              </div>
-
-              <div className="space-y-1.5">
+          <CardContent className="space-y-4">
+            {/* Add New Viewer Account Form */}
+            {isAddingViewer && (
+              <form
+                onSubmit={handleCreateViewerLogin}
+                className="p-3.5 rounded-xl border border-primary/30 bg-primary/5 space-y-3"
+              >
                 <div className="flex items-center justify-between">
-                  <Label htmlFor="viewer-login-password">Login Password</Label>
+                  <h4 className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                    <UserPlus className="h-3.5 w-3.5 text-primary" />
+                    <span>Create New Viewer Credential</span>
+                  </h4>
                   <button
                     type="button"
-                    onClick={() => setShowViewerPassword(!showViewerPassword)}
-                    className="text-[11px] text-primary hover:underline flex items-center gap-1 cursor-pointer"
+                    onClick={() => setIsAddingViewer(false)}
+                    className="text-muted-foreground hover:text-foreground cursor-pointer"
                   >
-                    {showViewerPassword ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
-                    <span>{showViewerPassword ? "Hide" : "Show"}</span>
+                    <X className="h-3.5 w-3.5" />
                   </button>
                 </div>
-                <Input
-                  id="viewer-login-password"
-                  type={showViewerPassword ? "text" : "password"}
-                  placeholder="Enter new password (min 6 chars)"
-                  value={viewerLoginPassword}
-                  onChange={(e) => setViewerLoginPassword(e.target.value)}
-                />
-                <p className="text-[11px] text-muted-foreground">
-                  Leave blank to keep existing password unchanged.
-                </p>
-              </div>
 
-              <div className="flex justify-end pt-1">
+                <div className="space-y-1.5">
+                  <Label htmlFor="new-viewer-username" className="text-xs">
+                    Username or Email
+                  </Label>
+                  <Input
+                    id="new-viewer-username"
+                    type="text"
+                    placeholder="e.g. viewer2 or auditor@gmail.com"
+                    value={newViewerUsername}
+                    onChange={(e) => setNewViewerUsername(e.target.value)}
+                    required
+                    className="h-9 text-xs font-mono"
+                  />
+                  <p className="text-[10px] text-muted-foreground">
+                    Plain usernames (e.g. &quot;viewer2&quot;) work directly on the login screen.
+                  </p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="new-viewer-password" className="text-xs">
+                      Password
+                    </Label>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNewViewerPassword(generateRandomPassword());
+                          setShowNewViewerPassword(true);
+                        }}
+                        className="text-[11px] text-primary hover:underline flex items-center gap-1 cursor-pointer"
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        <span>Generate</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowNewViewerPassword(!showNewViewerPassword)}
+                        className="text-[11px] text-primary hover:underline flex items-center gap-1 cursor-pointer"
+                      >
+                        {showNewViewerPassword ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+                        <span>{showNewViewerPassword ? "Hide" : "Show"}</span>
+                      </button>
+                    </div>
+                  </div>
+                  <Input
+                    id="new-viewer-password"
+                    type={showNewViewerPassword ? "text" : "password"}
+                    placeholder="Enter password (min 6 chars)"
+                    value={newViewerPassword}
+                    onChange={(e) => setNewViewerPassword(e.target.value)}
+                    required
+                    className="h-9 text-xs font-mono"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2 pt-1">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setIsAddingViewer(false)}
+                    className="h-8 text-xs"
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="sm"
+                    isLoading={isCreatingViewer}
+                    className="h-8 text-xs gap-1.5"
+                  >
+                    <KeyRound className="h-3.5 w-3.5" />
+                    <span>Create Viewer Account</span>
+                  </Button>
+                </div>
+              </form>
+            )}
+
+            {/* Existing Viewer Accounts List */}
+            {isLoadingViewers ? (
+              <div className="py-6 text-center text-xs text-muted-foreground">
+                Loading viewer credentials...
+              </div>
+            ) : viewerAccounts.length === 0 ? (
+              <div className="p-4 rounded-xl border border-dashed border-border text-center text-xs text-muted-foreground space-y-2">
+                <p>No viewer login accounts configured yet.</p>
                 <Button
-                  type="submit"
+                  type="button"
                   variant="outline"
-                  isLoading={isUpdatingViewerLogin}
-                  className="gap-2 w-full sm:w-auto h-10 sm:h-9"
+                  size="sm"
+                  onClick={() => {
+                    setIsAddingViewer(true);
+                    setNewViewerUsername("viewer");
+                    setNewViewerPassword(generateRandomPassword());
+                    setShowNewViewerPassword(true);
+                  }}
+                  className="h-8 text-xs gap-1.5"
                 >
-                  <KeyRound className="h-4 w-4" />
-                  <span>Update Viewer Login Credentials</span>
+                  <UserPlus className="h-3.5 w-3.5" />
+                  <span>Create First Viewer Account</span>
                 </Button>
               </div>
-            </form>
+            ) : (
+              <div className="space-y-3">
+                {viewerAccounts.map((viewer, index) => {
+                  const isEditingThis = editingViewerId === viewer.userId;
+                  const isPasswordVisible = visibleViewerPasswords[viewer.userId] ?? true;
+                  const displayUser = viewer.displayUsername || viewer.email;
+                  const hasStoredPass = Boolean(viewer.displayPassword);
+
+                  return (
+                    <div
+                      key={viewer.userId}
+                      className="p-3.5 rounded-xl border border-border bg-muted/20 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
+                            Viewer #{index + 1}
+                          </span>
+                          <span className="text-xs font-mono font-semibold text-foreground truncate">
+                            {viewer.email}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() =>
+                              isEditingThis ? setEditingViewerId(null) : handleStartEditViewer(viewer)
+                            }
+                            className="h-7 px-2.5 text-[11px] gap-1"
+                          >
+                            <Edit2 className="h-3 w-3" />
+                            <span>{isEditingThis ? "Close" : "Edit"}</span>
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={deletingViewerId === viewer.userId}
+                            onClick={() => handleDeleteViewerLogin(viewer)}
+                            className="h-7 px-2 text-[11px] text-rose-600 hover:bg-rose-500/10 border-rose-500/30"
+                            title="Delete viewer account"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </Button>
+                        </div>
+                      </div>
+
+                      {/* Visible Username & Saved Password Box */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div className="space-y-1">
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground block">
+                            Login Username / Email
+                          </span>
+                          <div className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-background border border-border text-xs font-mono font-semibold text-foreground">
+                            <span className="truncate">{displayUser}</span>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyViewerText(displayUser, `user-${viewer.userId}`)}
+                              className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-primary cursor-pointer shrink-0"
+                              title="Copy username"
+                            >
+                              {copiedViewerKey === `user-${viewer.userId}` ? (
+                                <Check className="h-3.5 w-3.5 text-emerald-500" />
+                              ) : (
+                                <Copy className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="space-y-1">
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground block">
+                            Saved Password (পাসওয়ার্ড)
+                          </span>
+                          <div className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-background border border-border text-xs font-mono font-bold text-foreground">
+                            {hasStoredPass ? (
+                              <span className="truncate">
+                                {isPasswordVisible ? viewer.displayPassword : "••••••••••••"}
+                              </span>
+                            ) : (
+                              <span className="text-[11px] font-sans font-normal text-amber-600 dark:text-amber-400">
+                                Not stored yet (click Edit to set)
+                              </span>
+                            )}
+                            {hasStoredPass && (
+                              <div className="flex items-center gap-0.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setVisibleViewerPasswords((prev) => ({
+                                      ...prev,
+                                      [viewer.userId]: !isPasswordVisible,
+                                    }))
+                                  }
+                                  className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer"
+                                  title={isPasswordVisible ? "Hide password" : "Show password"}
+                                >
+                                  {isPasswordVisible ? (
+                                    <EyeOff className="h-3.5 w-3.5" />
+                                  ) : (
+                                    <Eye className="h-3.5 w-3.5" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleCopyViewerText(
+                                      viewer.displayPassword || "",
+                                      `pass-${viewer.userId}`
+                                    )
+                                  }
+                                  className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-primary cursor-pointer"
+                                  title="Copy password"
+                                >
+                                  {copiedViewerKey === `pass-${viewer.userId}` ? (
+                                    <Check className="h-3.5 w-3.5 text-emerald-500" />
+                                  ) : (
+                                    <Copy className="h-3.5 w-3.5" />
+                                  )}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {hasStoredPass && (
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const shareText = `📋 মেস গ্রুপ অডিট ভিউয়ার লগইন তথ্য:\n👤 ইউজারনেম: ${displayUser}\n🔑 পাসওয়ার্ড: ${viewer.displayPassword}\n🔗 লগইন লিংক: ${window.location.origin}/login`;
+                              handleCopyViewerText(shareText, `share-${viewer.userId}`);
+                            }}
+                            className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
+                          >
+                            {copiedViewerKey === `share-${viewer.userId}` ? (
+                              <Check className="h-3 w-3" />
+                            ) : (
+                              <Copy className="h-3 w-3" />
+                            )}
+                            <span>Copy Login Message (Username + Password)</span>
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Inline Edit Form for this Viewer */}
+                      {isEditingThis && (
+                        <form
+                          onSubmit={handleUpdateViewerLogin}
+                          className="pt-3 border-t border-border/70 space-y-3"
+                        >
+                          <div className="space-y-1.5">
+                            <Label htmlFor={`edit-viewer-user-${viewer.userId}`} className="text-xs">
+                              Login Username / Email
+                            </Label>
+                            <Input
+                              id={`edit-viewer-user-${viewer.userId}`}
+                              type="text"
+                              value={editViewerUsername}
+                              onChange={(e) => setEditViewerUsername(e.target.value)}
+                              required
+                              className="h-9 text-xs font-mono"
+                            />
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between">
+                              <Label htmlFor={`edit-viewer-pass-${viewer.userId}`} className="text-xs">
+                                Password
+                              </Label>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditViewerPassword(generateRandomPassword());
+                                    setShowEditViewerPassword(true);
+                                  }}
+                                  className="text-[11px] text-primary hover:underline flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Sparkles className="h-3 w-3" />
+                                  <span>Generate</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setShowEditViewerPassword(!showEditViewerPassword)}
+                                  className="text-[11px] text-primary hover:underline flex items-center gap-1 cursor-pointer"
+                                >
+                                  {showEditViewerPassword ? (
+                                    <EyeOff className="h-3 w-3" />
+                                  ) : (
+                                    <Eye className="h-3 w-3" />
+                                  )}
+                                  <span>{showEditViewerPassword ? "Hide" : "Show"}</span>
+                                </button>
+                              </div>
+                            </div>
+                            <Input
+                              id={`edit-viewer-pass-${viewer.userId}`}
+                              type={showEditViewerPassword ? "text" : "password"}
+                              placeholder="Leave blank to keep current password"
+                              value={editViewerPassword}
+                              onChange={(e) => setEditViewerPassword(e.target.value)}
+                              className="h-9 text-xs font-mono"
+                            />
+                            <p className="text-[10px] text-muted-foreground">
+                              Leave blank to keep existing password unchanged.
+                            </p>
+                          </div>
+
+                          <div className="flex justify-end gap-2">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setEditingViewerId(null)}
+                              className="h-8 text-xs"
+                            >
+                              Cancel
+                            </Button>
+                            <Button
+                              type="submit"
+                              variant="primary"
+                              size="sm"
+                              isLoading={isUpdatingViewerLogin}
+                              className="h-8 text-xs gap-1.5"
+                            >
+                              <KeyRound className="h-3.5 w-3.5" />
+                              <span>Save Viewer Credentials</span>
+                            </Button>
+                          </div>
+                        </form>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </CardContent>
         </Card>
 

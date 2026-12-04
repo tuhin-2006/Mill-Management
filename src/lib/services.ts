@@ -2215,6 +2215,20 @@ export async function getAdminUserCredentials(): Promise<Record<string, AdminCre
 }
 
 /**
+ * Fetches all Group Ledger Viewer accounts with stored display credentials
+ */
+export async function getAdminViewerCredentials(): Promise<AdminCredentialInfo[]> {
+  return withClientCache("user_credentials_viewers", async () => {
+    const res = await fetch("/api/admin/user-credentials?role=group_ledger_viewer");
+    if (!res.ok) {
+      throw new Error("Failed to load viewer credentials");
+    }
+    const json = await res.json();
+    return (json.viewers || []) as AdminCredentialInfo[];
+  });
+}
+
+/**
  * 20. Trash & 10-Day Backup Services
  */
 export async function getTrashItems(

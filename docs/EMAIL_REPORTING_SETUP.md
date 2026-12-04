@@ -196,29 +196,23 @@ Follow this safe sequence before enabling any automated schedules:
 
 ---
 
-## ⏰ Step 7: Automatic Trigger Setup (Friday Evening Asia/Dhaka)
+## ⏰ Step 7: Automatic Trigger Setup (Dynamic Schedule Monitor)
 
 > [!IMPORTANT]
-> **Safety Notice (Requirement 10):**
-> Automatic sending is locked to `false` by default. Do not perform this step until you have reviewed the test emails and are completely ready for automatic Friday dispatches.
+> **Avoid Duplicate Triggers:**
+> Do **not** keep an old `sendWeeklyReports` weekly trigger alongside Next.js cron (`/api/cron/weekly-report`). Always use `setupScheduledMonitorTrigger` (or Vercel Cron / GitHub Actions), which calls `/api/cron/weekly-report` with atomic locking and duplicate protection.
 
-When you are ready to activate:
+When you are ready to activate via Google Apps Script:
 
-1. In `Code.gs`, change line 31:
-   ```javascript
-   // Change from false to true:
-   var AUTOMATIC_SENDING_ENABLED = true;
-   ```
-2. Press `Ctrl+S` to save `Code.gs`.
-3. In the toolbar function dropdown, select **`setupWeeklyTrigger`**.
-4. Click **Run**.
-5. The script will automatically schedule an installable time-driven trigger for **every Friday at 20:00 (8:00 PM) Asia/Dhaka time**.
-6. To inspect your active triggers at any time:
+1. Ensure the latest [`gas/Code.gs`](../gas/Code.gs) is pasted and saved (`Ctrl+S`), and re-deploy the Web App if modified.
+2. In the toolbar function dropdown, select **`setupScheduledMonitorTrigger`** (this automatically removes any legacy `sendWeeklyReports` trigger).
+3. Click **Run**.
+4. To inspect your active triggers at any time:
    - Click the clock icon ⏰ (**Triggers**) in the left sidebar of Apps Script.
-   - You will see `sendWeeklyReports` set to **Time-driven > Week timer > Every Friday 8pm to 9pm**.
+   - Confirm only `checkAndDispatchScheduledReports` (5-minute timer) exists — **never** `sendWeeklyReports`.
 
-To disable automatic sending at any time:
-- In the function dropdown, select **`removeWeeklyTrigger`** and click **Run**, or change `AUTOMATIC_SENDING_ENABLED = false;`.
+To disable GAS triggers at any time:
+- In the function dropdown, select **`removeWeeklyTrigger`** and click **Run**.
 
 ---
 

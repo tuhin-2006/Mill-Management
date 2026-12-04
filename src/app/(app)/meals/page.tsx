@@ -59,18 +59,16 @@ function buildInitialMealSelections(
     initialMap[m.id] = { lunch: 0, dinner: 0 };
   }
 
-  let foundAny = false;
+  const foundAny = mealsList.length > 0;
   for (const entry of mealsList) {
     if (!initialMap[entry.member_id]) {
       initialMap[entry.member_id] = { lunch: 0, dinner: 0 };
     }
     if (entry.session === "lunch") {
       initialMap[entry.member_id].lunch = entry.quantity;
-      if (entry.quantity > 0) foundAny = true;
     }
     if (entry.session === "dinner") {
       initialMap[entry.member_id].dinner = isFri ? 0 : entry.quantity;
-      if (entry.quantity > 0 && !isFri) foundAny = true;
     }
   }
 
@@ -513,6 +511,12 @@ export default function DailyMealEntryPage() {
                   ? "আজকের মিল এন্ট্রি সফলভাবে সম্পন্ন হয়েছে। কোনো পরিবর্তন করতে চাইলে নিচের \"Update Daily Meals\" বাটনে ক্লিক করুন।"
                   : `${formatDate(selectedDate)} তারিখের মিল এন্ট্রি সফলভাবে সংরক্ষিত রয়েছে। পরিবর্তন করতে চাইলে নিচের "Update Daily Meals" বাটনে ক্লিক করুন।`}
               </p>
+              {totalDailyMeals === 0 && (
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-muted/70 border border-border text-[11px] font-medium text-muted-foreground">
+                  <Info className="h-3.5 w-3.5 shrink-0" />
+                  <span>০ টি মিল — এই তারিখে কোনো মিল চলেনি হিসেবে সংরক্ষিত</span>
+                </div>
+              )}
             </div>
           </CardContent>
         </Card>
@@ -1121,6 +1125,11 @@ export default function DailyMealEntryPage() {
                   মিল রেট: <strong>{formatBDT(effectiveMealPrice)}</strong>/মিল
                   {isFriday ? " (শুক্রবার বিশেষ রেট)" : ""}
                 </p>
+                {totalDailyMeals === 0 && (
+                  <p className="pl-5.5 text-amber-700 dark:text-amber-400 font-medium">
+                    কোনো মিল চালু না থাকায় এই তারিখের সব মেম্বারের মিল ০ হিসেবে সেভ/আপডেট করা হবে।
+                  </p>
+                )}
               </div>
 
               {/* Members summary table */}
