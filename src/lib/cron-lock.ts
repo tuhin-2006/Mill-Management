@@ -51,16 +51,17 @@ async function ensureCronLockBucket(supabase: SupabaseClient): Promise<void> {
 }
 
 /**
- * Acquires an atomic per-day distributed lock in Supabase Storage so concurrent
- * cron callers (Vercel Cron, GitHub Actions, GAS monitor, AppShell) cannot double-send.
+ * Acquires an atomic per-slot distributed lock in Supabase Storage so concurrent
+ * cron callers (Vercel Cron, GitHub Actions, GAS monitor, AppShell) cannot double-send
+ * for the same scheduled time, while allowing new time slots configured later the same day.
  */
 export async function acquireWeeklyCronLock(
   supabase: SupabaseClient,
-  dateKeyDhaka: string
+  slotKey: string
 ): Promise<CronLockResult> {
   await ensureCronLockBucket(supabase);
 
-  const lockPath = `weekly-${dateKeyDhaka}.json`;
+  const lockPath = `weekly-${slotKey}.json`;
   const acquiredAt = Date.now();
   const payload: CronLockPayload = {
     acquiredAt,

@@ -213,6 +213,8 @@ async function handleCron(req: Request) {
 
     const currentTimeFormatted = `${String(currentHour).padStart(2, "0")}:${String(currentMinute).padStart(2, "0")}`;
     const currentDateDhaka = `${currentYear}-${String(currentMonth).padStart(2, "0")}-${String(currentDay).padStart(2, "0")}`;
+    const scheduledTimeKey = `${String(scheduledHour).padStart(2, "0")}-${String(scheduledMin).padStart(2, "0")}`;
+    const slotLockKey = `${currentDateDhaka}-${scheduledTimeKey}`;
 
     // 3. Day Check (unless force is requested)
     if (!isForce && currentDayName.toLowerCase() !== scheduledDay.toLowerCase()) {
@@ -235,11 +237,9 @@ async function handleCron(req: Request) {
       });
     }
 
-    // 5. Check if today's scheduled weekly batch dispatch has already run
+    // 5. Check if today's dispatch for the current scheduled time slot has already run.
+    // Using scheduledIsoString allows rescheduling to a new later time on the same day.
     // Asia/Dhaka is UTC+6
-    const todayStartDhakaIso = new Date(
-      Date.UTC(currentYear, currentMonth - 1, currentDay, -6, 0, 0)
-    ).toISOString();
     const scheduledUtcMs = Date.UTC(
       currentYear,
       currentMonth - 1,
@@ -248,43 +248,39 @@ async function handleCron(req: Request) {
       scheduledMin,
       0
     );
+    const scheduledIsoString = new Date(scheduledUtcMs).toISOString();
 
     const { data: recentLogs } = await supabase
       .from("email_logs")
       .select("id, recipient_email, recipient_type, status, created_at, metadata")
       .eq("status", "sent")
-      .gte("created_at", todayStartDhakaIso);
+      .gte("created_at", scheduledIsoString);
 
-    // Block duplicate automated sends on the same day, while ignoring single on-demand statements
-    // and morning manual dispatches before the scheduled time.
-    const alreadyDispatchedToday = (recentLogs || []).filter((log) => {
+    // Block duplicate sends for the active scheduled slot (ignore on-demand single statements)
+    const alreadyDispatchedForSlot = (recentLogs || []).filter((log) => {
       const meta = log.metadata as {
         is_weekly_batch?: boolean;
         is_on_demand_single?: boolean;
-        is_manual?: boolean;
       } | null;
-      if (!meta || meta.is_on_demand_single || meta.is_weekly_batch !== true) {
+      if (!meta || meta.is_on_demand_single) {
         return false;
       }
-      if (meta.is_manual !== true) {
-        return true;
-      }
-      return new Date(log.created_at).getTime() >= scheduledUtcMs;
+      return meta.is_weekly_batch === true;
     });
 
-    if (!isForce && alreadyDispatchedToday.length > 0) {
+    if (!isForce && alreadyDispatchedForSlot.length > 0) {
       return NextResponse.json({
         status: "already_completed_today",
-        message: `Today's scheduled weekly report for ${scheduledDay} at ${scheduledTimeStr} was already dispatched (${alreadyDispatchedToday.length} emails delivered).`,
+        message: `Today's scheduled weekly report for ${scheduledDay} at ${scheduledTimeStr} was already dispatched (${alreadyDispatchedForSlot.length} emails delivered).`,
         scheduledDay,
         scheduledTime: scheduledTimeStr,
         currentTimeDhaka: currentTimeFormatted,
-        sentCount: alreadyDispatchedToday.length,
+        sentCount: alreadyDispatchedForSlot.length,
       });
     }
 
-    // 6. Acquire atomic distributed lock so concurrent cron callers cannot double-send
-    const lock = isForce ? null : await acquireWeeklyCronLock(supabase, currentDateDhaka);
+    // 6. Acquire atomic per-slot distributed lock so concurrent cron callers cannot double-send
+    const lock = isForce ? null : await acquireWeeklyCronLock(supabase, slotLockKey);
     if (lock && !lock.acquired) {
       const status =
         lock.reason === "already_completed" ? "already_completed_today" : "already_in_progress";
@@ -292,7 +288,7 @@ async function handleCron(req: Request) {
         status,
         message:
           lock.reason === "already_completed"
-            ? `Today's scheduled weekly report for ${scheduledDay} was already completed.`
+            ? `Today's scheduled weekly report for ${scheduledDay} at ${scheduledTimeStr} was already completed.`
             : "Weekly report dispatch is currently in progress from another trigger.",
         scheduledDay,
         scheduledTime: scheduledTimeStr,
@@ -305,7 +301,7 @@ async function handleCron(req: Request) {
       const result = await executeWeeklyReportDispatch({
         force: isForce,
         isManual: false,
-        skipAlreadySentSinceIso: isForce ? undefined : todayStartDhakaIso,
+        skipAlreadySentSinceIso: isForce ? undefined : scheduledIsoString,
         supabaseClient: supabase,
       });
 
