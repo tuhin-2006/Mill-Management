@@ -14,6 +14,7 @@ import { getTodayInDhaka } from "@/lib/date";
 import { purgeExpiredTrashItems } from "@/lib/trash";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const REPORT_SHARED_SECRET =
   process.env.REPORT_SHARED_SECRET || "mill_sec_9e21a4f08c3d7b6a12e5f804";
