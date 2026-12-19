@@ -551,13 +551,13 @@ function DailyMealEntryContent() {
                 <span>Today</span>
               </Button>
             )}
-            {/* Mobile Calendar Toggle (default collapsed so entry form stays above the fold) */}
+            {/* Mobile / Tablet Calendar Toggle (default collapsed so entry form stays full-width above the fold) */}
             <Button
               type="button"
               variant={isMobileCalendarOpen ? "secondary" : "outline"}
               size="sm"
               onClick={() => setIsMobileCalendarOpen((prev) => !prev)}
-              className="lg:hidden h-8.5 text-xs gap-1.5"
+              className="xl:hidden h-8.5 text-xs gap-1.5 whitespace-nowrap shrink-0"
             >
               <CalendarDays className="h-3.5 w-3.5 text-primary" />
               <span>{isMobileCalendarOpen ? "Close Calendar" : "Calendar"}</span>
@@ -573,7 +573,7 @@ function DailyMealEntryContent() {
               variant={isDesktopCalendarOpen ? "secondary" : "outline"}
               size="sm"
               onClick={() => setIsDesktopCalendarOpen((prev) => !prev)}
-              className="hidden lg:inline-flex h-8.5 text-xs gap-1.5"
+              className="hidden xl:inline-flex h-8.5 text-xs gap-1.5 whitespace-nowrap shrink-0"
             >
               <CalendarDays className="h-3.5 w-3.5 text-primary" />
               <span>{isDesktopCalendarOpen ? "Hide Calendar" : "Show Calendar"}</span>
@@ -587,14 +587,16 @@ function DailyMealEntryContent() {
         }
       />
 
-      {/* Action-First Responsive Workspace (Left: Entry Form • Right: Sticky Calendar) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      {/* Action-First Responsive Workspace (Left: Entry Form • Right: Sticky Calendar on xl+) */}
+      <div
+        className={
+          isDesktopCalendarOpen
+            ? "grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_300px] gap-5 items-start"
+            : "space-y-4"
+        }
+      >
         {/* Primary Column: Unified Toolbar + Attendance Form + Summary */}
-        <div
-          className={
-            isDesktopCalendarOpen ? "lg:col-span-8 space-y-4 min-w-0" : "lg:col-span-12 space-y-4 min-w-0"
-          }
-        >
+        <div className="space-y-4 min-w-0">
           {/* Unified Date Control & Compact Missed Pills Toolbar */}
           <Card className="border-border/80 shadow-2xs">
             <CardContent className="p-3.5 sm:p-4">
@@ -689,9 +691,9 @@ function DailyMealEntryContent() {
             </CardContent>
           </Card>
 
-          {/* Mobile Collapsible Calendar (opens right under toolbar when toggled) */}
+          {/* Mobile / Tablet Collapsible Calendar (opens right under toolbar when toggled) */}
           {isMobileCalendarOpen && coverage && (
-            <div className="lg:hidden animate-in fade-in slide-in-from-top-1 duration-150">
+            <div className="xl:hidden animate-in fade-in slide-in-from-top-1 duration-150">
               <MealEntryCalendar
                 coverage={coverage}
                 selectedDate={selectedDate}
@@ -735,7 +737,7 @@ function DailyMealEntryContent() {
                   variant="primary"
                   size="sm"
                   onClick={() => handleDateChange(nextSkippedDate.meal_date, { scroll: true })}
-                  className="gap-1.5 h-9 text-xs shadow-2xs shrink-0 w-full sm:w-auto"
+                  className="gap-1.5 h-9 text-xs shadow-2xs shrink-0 whitespace-nowrap w-full sm:w-auto"
                 >
                   <span>
                     Next Missed: {formatShortDate(nextSkippedDate.meal_date)} ({nextSkippedDate.day_name.slice(0, 3)})
@@ -748,7 +750,7 @@ function DailyMealEntryContent() {
                   variant="primary"
                   size="sm"
                   onClick={() => handleDateChange(today, { scroll: true })}
-                  className="gap-1.5 h-9 text-xs shadow-2xs shrink-0 w-full sm:w-auto"
+                  className="gap-1.5 h-9 text-xs shadow-2xs shrink-0 whitespace-nowrap w-full sm:w-auto"
                 >
                   <span>Enter Today ({formatShortDate(today)})</span>
                   <ArrowRight className="h-3.5 w-3.5" />
@@ -811,31 +813,33 @@ function DailyMealEntryContent() {
       {/* Members Meal Entry Table (Shown for new entries or when Update is clicked) */}
       {showAttendanceSection && (
       <Card>
-        <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 gap-3">
-          <div>
-            <CardTitle className="text-base font-semibold">Group Members Attendance</CardTitle>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              {isFriday ? (
-                <span>
-                  Friday Special Rate: <strong>{formatBDT(effectiveMealPrice)}</strong>/meal (Dinner closed). Click or use + / - to add guest/extra meals.
-                </span>
-              ) : (
-                <span>
-                  Regular Rate: <strong>{formatBDT(effectiveMealPrice)}</strong>/meal. Click or use + / - to add guest/extra meals.
-                </span>
-              )}
-            </p>
+        <CardHeader className="flex flex-col gap-3 p-4 sm:p-5 pb-3 border-b border-border/60">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="min-w-0">
+              <CardTitle className="text-base font-semibold">Group Members Attendance</CardTitle>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                {isFriday ? (
+                  <span>
+                    Friday Special Rate: <strong>{formatBDT(effectiveMealPrice)}</strong>/meal (Dinner closed). Click or use + / - for guest meals.
+                  </span>
+                ) : (
+                  <span>
+                    Regular Rate: <strong>{formatBDT(effectiveMealPrice)}</strong>/meal. Click or use + / - for guest meals.
+                  </span>
+                )}
+              </p>
+            </div>
           </div>
 
           {/* Quick Batch Actions */}
-          <div className="flex flex-wrap items-center gap-1.5 pt-1 sm:pt-0">
+          <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-[11px] font-semibold text-muted-foreground mr-1">দ্রুত সেট:</span>
             <Button
               type="button"
               variant="outline"
               size="sm"
               onClick={() => handleQuickSetAll("both")}
-              className="h-7 text-xs px-2.5 font-medium"
+              className="h-7 text-xs px-2.5 font-medium whitespace-nowrap"
               title="সকল মেম্বারের জন্য ১ লাঞ্চ ও ১ ডিনার সিলেক্ট করুন"
             >
               সবাই খেয়েছে (All Ate)
@@ -845,7 +849,7 @@ function DailyMealEntryContent() {
               variant="outline"
               size="sm"
               onClick={() => handleQuickSetAll("lunch")}
-              className="h-7 text-xs px-2.5 font-medium"
+              className="h-7 text-xs px-2.5 font-medium whitespace-nowrap"
               title="সকল মেম্বারের জন্য শুধু ১ লাঞ্চ সিলেক্ট করুন"
             >
               সবাই লাঞ্চ
@@ -856,7 +860,7 @@ function DailyMealEntryContent() {
                 variant="outline"
                 size="sm"
                 onClick={() => handleQuickSetAll("dinner")}
-                className="h-7 text-xs px-2.5 font-medium"
+                className="h-7 text-xs px-2.5 font-medium whitespace-nowrap"
                 title="সকল মেম্বারের জন্য শুধু ১ ডিনার সিলেক্ট করুন"
               >
                 সবাই ডিনার
@@ -864,7 +868,7 @@ function DailyMealEntryContent() {
             )}
           </div>
         </CardHeader>
-        <CardContent>
+        <CardContent className="p-3 sm:p-5">
           {isLoading ? (
             <div className="py-12 text-center text-sm text-muted-foreground">
               Loading members and settings...
@@ -878,23 +882,23 @@ function DailyMealEntryContent() {
               {/* Desktop / Tablet Table View */}
               <div className="hidden md:block overflow-x-auto">
                 <table className="w-full text-sm text-left">
-                  <thead className="text-xs uppercase bg-muted/50 text-muted-foreground border-b border-border">
+                  <thead className="text-[11px] uppercase tracking-wider bg-muted/50 text-muted-foreground border-b border-border">
                     <tr>
-                      <th className="py-3 px-4">Member</th>
-                      <th className="py-3 px-4 text-center">
+                      <th className="py-2.5 px-3 whitespace-nowrap">Member</th>
+                      <th className="py-2.5 px-2.5 text-center whitespace-nowrap">
                         <div className="flex items-center justify-center gap-1">
-                          <Sun className="h-3.5 w-3.5 text-amber-500" />
-                          <span>Lunch (দুপুর)</span>
+                          <Sun className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                          <span>Lunch</span>
                         </div>
                       </th>
-                      <th className="py-3 px-4 text-center">
+                      <th className="py-2.5 px-2.5 text-center whitespace-nowrap">
                         <div className="flex items-center justify-center gap-1">
-                          <Moon className="h-3.5 w-3.5 text-indigo-400" />
-                          <span>Dinner (রাত)</span>
+                          <Moon className="h-3.5 w-3.5 text-indigo-400 shrink-0" />
+                          <span>Dinner</span>
                         </div>
                       </th>
-                      <th className="py-3 px-4 text-center">Total Meals</th>
-                      <th className="py-3 px-4 text-right">Daily Cost</th>
+                      <th className="py-2.5 px-2.5 text-center whitespace-nowrap">Meals</th>
+                      <th className="py-2.5 px-3 text-right whitespace-nowrap">Cost</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
@@ -919,26 +923,26 @@ function DailyMealEntryContent() {
                               : "border-l-transparent hover:bg-muted/20"
                           } ${isInactive ? "opacity-60 bg-muted/10" : ""}`}
                         >
-                          <td className="py-3 px-4 font-medium text-foreground">
-                            <div className="flex items-center gap-2.5">
-                              <span className="text-[11px] text-muted-foreground w-4 text-right">
+                          <td className="py-3 px-3 font-medium text-foreground">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span className="text-[11px] text-muted-foreground w-4 text-right shrink-0 tabular-nums">
                                 #{index + 1}
                               </span>
                               <div className="h-8 w-8 rounded-full bg-primary/10 text-primary font-bold flex items-center justify-center text-xs shrink-0 border border-primary/20">
                                 {member.name.slice(0, 2).toUpperCase()}
                               </div>
-                              <div>
-                                <div className="flex items-center gap-2">
-                                  <span className="font-semibold text-foreground text-sm">
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-semibold text-foreground text-sm truncate">
                                     {member.name}
                                   </span>
                                   {isInactive && (
-                                    <Badge variant="secondary" className="text-[10px]">
+                                    <Badge variant="secondary" className="text-[10px] shrink-0">
                                       Inactive
                                     </Badge>
                                   )}
                                 </div>
-                                <span className="text-[11px] text-muted-foreground">
+                                <span className="text-[11px] text-muted-foreground block truncate">
                                   {memberTotalMeals > 0
                                     ? `${memberTotalMeals} meal${memberTotalMeals > 1 ? "s" : ""} selected`
                                     : "No meals today"}
@@ -948,7 +952,7 @@ function DailyMealEntryContent() {
                           </td>
 
                           {/* Lunch Button / Counter */}
-                          <td className="py-3 px-4 text-center">
+                          <td className="py-3 px-2.5 text-center whitespace-nowrap">
                             {current.lunch === 0 ? (
                               <button
                                 type="button"
@@ -988,7 +992,7 @@ function DailyMealEntryContent() {
                           </td>
 
                           {/* Dinner Button / Counter (Disabled on Friday) */}
-                          <td className="py-3 px-4 text-center">
+                          <td className="py-3 px-2.5 text-center whitespace-nowrap">
                             {isFriday ? (
                               <span className="inline-flex items-center justify-center h-8.5 px-3 rounded-lg text-xs font-medium text-muted-foreground/50 bg-muted/30 border border-border/40 select-none">
                                 Closed (Friday)
@@ -1032,12 +1036,12 @@ function DailyMealEntryContent() {
                           </td>
 
                           {/* Total Meals for Member */}
-                          <td className="py-3 px-4 text-center font-bold text-foreground">
+                          <td className="py-3 px-2.5 text-center font-bold text-foreground whitespace-nowrap tabular-nums">
                             {memberTotalMeals}
                           </td>
 
                           {/* Cost for Member */}
-                          <td className="py-3 px-4 text-right font-medium text-muted-foreground">
+                          <td className="py-3 px-3 text-right font-medium text-muted-foreground whitespace-nowrap tabular-nums">
                             {formatBDT(memberCost)}
                           </td>
                         </tr>
@@ -1198,132 +1202,138 @@ function DailyMealEntryContent() {
       </Card>
       )}
 
-      {/* Live Group Calculation Summary & Actions */}
-      <Card className="border-primary/20 bg-primary/5">
-        <CardContent className="p-4 sm:p-6">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5 sm:gap-6">
-            {/* Live Counter Display */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-4 w-full lg:w-auto">
-              <div className="p-3 bg-card rounded-xl border border-border">
-                <span className="text-[10px] sm:text-[11px] font-semibold text-muted-foreground uppercase">
-                  Total Lunch
-                </span>
-                <p className="text-lg sm:text-xl font-bold text-foreground mt-0.5">{totalLunch}</p>
-              </div>
-
-              <div className="p-3 bg-card rounded-xl border border-border">
-                <span className="text-[10px] sm:text-[11px] font-semibold text-muted-foreground uppercase">
-                  Total Dinner
-                </span>
-                <p className="text-lg sm:text-xl font-bold text-foreground mt-0.5">
-                  {isFriday ? 0 : totalDinner}
-                </p>
-              </div>
-
-              <div className="p-3 bg-card rounded-xl border border-border">
-                <span className="text-[10px] sm:text-[11px] font-semibold text-muted-foreground uppercase">
-                  Total Meals
-                </span>
-                <p className="text-lg sm:text-xl font-bold text-primary mt-0.5">
-                  {totalDailyMeals}
-                </p>
-              </div>
-
-              <div className="p-3 bg-card rounded-xl border border-border">
-                <span className="text-[10px] sm:text-[11px] font-semibold text-muted-foreground uppercase">
-                  Total Daily Cost
-                </span>
-                <p className="text-lg sm:text-xl font-bold text-emerald-600 dark:text-emerald-400 mt-0.5">
-                  {formatBDT(totalDailyCost)}
-                </p>
-              </div>
+      {/* Live Group Calculation Summary & Actions (Clean 2-row layout, never wraps or overflows) */}
+      <Card className="border-primary/25 bg-primary/[0.04] shadow-2xs">
+        <CardContent className="p-4 sm:p-5 space-y-4">
+          {/* Row 1: 4 Equal-Width Metric Tiles */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
+            <div className="px-3.5 py-2.5 bg-card rounded-xl border border-border min-w-0">
+              <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider whitespace-nowrap block">
+                Lunch
+              </span>
+              <p className="text-lg sm:text-xl font-bold text-foreground mt-0.5 tabular-nums">
+                {totalLunch}
+              </p>
             </div>
 
-            {/* Action Buttons */}
+            <div className="px-3.5 py-2.5 bg-card rounded-xl border border-border min-w-0">
+              <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider whitespace-nowrap block">
+                Dinner
+              </span>
+              <p className="text-lg sm:text-xl font-bold text-foreground mt-0.5 tabular-nums">
+                {isFriday ? 0 : totalDinner}
+              </p>
+            </div>
+
+            <div className="px-3.5 py-2.5 bg-card rounded-xl border border-border min-w-0">
+              <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider whitespace-nowrap block">
+                Total Meals
+              </span>
+              <p className="text-lg sm:text-xl font-bold text-primary mt-0.5 tabular-nums">
+                {totalDailyMeals}
+              </p>
+            </div>
+
+            <div className="px-3.5 py-2.5 bg-card rounded-xl border border-border min-w-0">
+              <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider whitespace-nowrap block">
+                Daily Cost
+              </span>
+              <p className="text-lg sm:text-xl font-bold text-emerald-600 dark:text-emerald-400 mt-0.5 tabular-nums truncate">
+                {formatBDT(totalDailyCost)}
+              </p>
+            </div>
+          </div>
+
+          {/* Row 2: Helper Note + Crisp Single-Line Action Buttons */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3.5 border-t border-primary/15">
+            <p className="text-[11px] sm:text-xs text-muted-foreground min-w-0">
+              {!isEntryCompleted && !hasExistingRecord && totalDailyMeals === 0
+                ? "0 meals selected — saving marks this date as an Off Day."
+                : `Rate: ${formatBDT(effectiveMealPrice)}/meal • ${activeMembers.length} active member${activeMembers.length === 1 ? "" : "s"}`}
+            </p>
+
             {isEntryCompleted ? (
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full lg:w-auto">
+              <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
                 <Button
                   type="button"
                   variant="destructive"
-                  size="md"
+                  size="sm"
                   onClick={handleDelete}
                   disabled={isSaving}
-                  className="gap-1.5 h-10 sm:h-9"
+                  className="gap-1.5 h-9 px-3.5 text-xs whitespace-nowrap shrink-0 flex-1 sm:flex-initial"
                 >
-                  <Trash2 className="h-4 w-4" />
+                  <Trash2 className="h-3.5 w-3.5 shrink-0" />
                   <span>Delete Entry</span>
                 </Button>
 
                 <Button
                   type="button"
                   variant="primary"
-                  size="md"
+                  size="sm"
                   onClick={() => setIsEditingExisting(true)}
                   disabled={isSaving}
-                  className="gap-2 px-6 w-full sm:w-auto h-11 sm:h-9 text-sm font-semibold shadow-sm"
+                  className="gap-1.5 h-9 px-4 text-xs font-semibold shadow-2xs whitespace-nowrap shrink-0 flex-1 sm:flex-initial"
                 >
-                  <Edit2 className="h-4 w-4" />
-                  <span>Update Daily Meals</span>
+                  <Edit2 className="h-3.5 w-3.5 shrink-0" />
+                  <span>Update Meals</span>
                 </Button>
               </div>
             ) : (
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full lg:w-auto">
-                <div className="flex items-center gap-2 w-full sm:w-auto">
-                  {hasExistingRecord && isEditingExisting && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="md"
-                      onClick={handleCancelEdit}
-                      disabled={isSaving}
-                      className="gap-1.5 flex-1 sm:flex-initial h-10 sm:h-9"
-                    >
-                      <X className="h-4 w-4" />
-                      <span>Cancel</span>
-                    </Button>
-                  )}
-
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0 w-full sm:w-auto">
+                {hasExistingRecord && isEditingExisting && (
                   <Button
                     type="button"
                     variant="outline"
-                    size="md"
-                    onClick={handleResetClick}
+                    size="sm"
+                    onClick={handleCancelEdit}
                     disabled={isSaving}
-                    className="gap-1.5 flex-1 sm:flex-initial h-10 sm:h-9"
+                    className="gap-1.5 h-9 px-3 text-xs whitespace-nowrap shrink-0 flex-1 sm:flex-initial"
                   >
-                    <RotateCcw className="h-4 w-4" />
-                    <span>Reset</span>
+                    <X className="h-3.5 w-3.5 shrink-0" />
+                    <span>Cancel</span>
                   </Button>
+                )}
 
-                  {hasExistingRecord && (
-                    <Button
-                      type="button"
-                      variant="destructive"
-                      size="md"
-                      onClick={handleDelete}
-                      disabled={isSaving}
-                      className="gap-1.5 flex-1 sm:flex-initial h-10 sm:h-9"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                      <span>Delete Entry</span>
-                    </Button>
-                  )}
-                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleResetClick}
+                  disabled={isSaving}
+                  className="gap-1.5 h-9 px-3.5 text-xs whitespace-nowrap shrink-0 flex-1 sm:flex-initial"
+                >
+                  <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                  <span>Reset</span>
+                </Button>
+
+                {hasExistingRecord && (
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    onClick={handleDelete}
+                    disabled={isSaving}
+                    className="gap-1.5 h-9 px-3.5 text-xs whitespace-nowrap shrink-0 flex-1 sm:flex-initial"
+                  >
+                    <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                    <span>Delete</span>
+                  </Button>
+                )}
 
                 <Button
                   type="button"
                   variant="primary"
-                  size="md"
+                  size="sm"
                   onClick={handleSave}
                   isLoading={isSaving}
-                  className="gap-2 px-6 w-full sm:w-auto h-11 sm:h-9 text-sm font-semibold shadow-sm"
+                  className="gap-1.5 h-9 px-5 text-xs font-semibold shadow-2xs whitespace-nowrap shrink-0 w-full sm:w-auto"
                 >
-                  <Save className="h-4 w-4" />
+                  <Save className="h-3.5 w-3.5 shrink-0" />
                   <span>
                     {hasExistingRecord
                       ? "Update Daily Meals"
                       : totalDailyMeals === 0
-                      ? "Save as Off Day (0 Meals)"
+                      ? "Save Off Day (0)"
                       : "Save Daily Meals"}
                   </span>
                 </Button>
@@ -1337,7 +1347,7 @@ function DailyMealEntryContent() {
 
         {/* Sticky Desktop Right Sidebar: Minimalist Monthly Calendar + Missed Queue */}
         {isDesktopCalendarOpen && (
-          <aside className="hidden lg:block lg:col-span-4 lg:sticky lg:top-24 min-w-0">
+          <aside className="hidden xl:block xl:sticky xl:top-20 self-start min-w-0">
             {coverage ? (
               <MealEntryCalendar
                 coverage={coverage}
