@@ -23,9 +23,16 @@ import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { RealtimeProvider, useRealtime } from "@/lib/realtime/realtime-provider";
 import { Button } from "@/components/ui/button";
 import { createClient } from "@/lib/supabase/client";
-import { invalidateCache, warmClientDataForRole, warmRouteData } from "@/lib/services";
+import {
+  getCachedItem,
+  getMealEntryCoverage,
+  invalidateCache,
+  warmClientDataForRole,
+  warmRouteData,
+} from "@/lib/services";
 import { useInactivityLogout } from "@/hooks/use-inactivity-logout";
-import { UserRole } from "@/types";
+import { useRealtimeSync } from "@/hooks/use-realtime-sync";
+import { MealEntryCoverage, UserRole } from "@/types";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -115,10 +122,41 @@ function AppShellInner({
   const [mobileOpen, setMobileOpen] = React.useState(false);
   const [isCollapsed, setIsCollapsed] = React.useState(false);
   const [isLoggingOut, setIsLoggingOut] = React.useState(false);
+  const [skippedMealsCount, setSkippedMealsCount] = React.useState<number>(() => {
+    if (userRole !== "admin") return 0;
+    return getCachedItem<MealEntryCoverage>("meal_coverage")?.skipped_dates.length || 0;
+  });
 
   const navItems: NavItem[] = React.useMemo(() => {
     return getNavigationForRole(userRole);
   }, [userRole]);
+
+  const refreshSkippedMealsCount = React.useCallback(async () => {
+    if (userRole !== "admin") return;
+    try {
+      const supabase = createClient();
+      const cov = await getMealEntryCoverage(supabase);
+      setSkippedMealsCount(cov.skipped_dates.length);
+    } catch {
+      // Keep UI resilient if tables are not initialized yet
+    }
+  }, [userRole]);
+
+  React.useEffect(() => {
+    if (userRole !== "admin") return;
+    const timer = window.setTimeout(() => {
+      void refreshSkippedMealsCount();
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [userRole, refreshSkippedMealsCount]);
+
+  useRealtimeSync(
+    ["meals", "all"],
+    () => {
+      void refreshSkippedMealsCount();
+    },
+    userRole === "admin"
+  );
 
   // Pre-warm all permitted Next.js routes and data cache once idle after mount
   React.useEffect(() => {
@@ -285,6 +323,8 @@ function AppShellInner({
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = pathname === item.href;
+            const badgeCount =
+              item.href === "/meals" && skippedMealsCount > 0 ? skippedMealsCount : 0;
             return (
               <Link
                 key={item.href}
@@ -293,17 +333,33 @@ function AppShellInner({
                 onMouseEnter={() => handleNavIntent(item.href)}
                 onFocus={() => handleNavIntent(item.href)}
                 onTouchStart={() => handleNavIntent(item.href)}
-                title={isCollapsed ? item.label : undefined}
+                title={
+                  isCollapsed
+                    ? badgeCount > 0
+                      ? `${item.label} (${badgeCount} skipped)`
+                      : item.label
+                    : undefined
+                }
                 className={cn(
-                  "flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-lg transition-colors group",
+                  "flex items-center justify-between gap-2 px-3 py-2 text-sm font-medium rounded-lg transition-colors group relative",
                   isActive
                     ? "bg-primary/10 text-primary font-semibold"
                     : "text-muted-foreground hover:bg-muted hover:text-foreground",
                   isCollapsed && "justify-center px-2"
                 )}
               >
-                <Icon className="h-4 w-4 shrink-0 transition-transform group-hover:scale-105" />
-                {!isCollapsed && <span className="truncate">{item.label}</span>}
+                <div className={cn("flex items-center gap-3 min-w-0", isCollapsed && "justify-center")}>
+                  <Icon className="h-4 w-4 shrink-0 transition-transform group-hover:scale-105" />
+                  {!isCollapsed && <span className="truncate">{item.label}</span>}
+                </div>
+                {badgeCount > 0 &&
+                  (isCollapsed ? (
+                    <span className="absolute top-1.5 right-2 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-card" />
+                  ) : (
+                    <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/30 shrink-0">
+                      {badgeCount}
+                    </span>
+                  ))}
               </Link>
             );
           })}
@@ -414,6 +470,8 @@ function AppShellInner({
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = pathname === item.href;
+                const badgeCount =
+                  item.href === "/meals" && skippedMealsCount > 0 ? skippedMealsCount : 0;
                 return (
                   <Link
                     key={item.href}
@@ -423,14 +481,21 @@ function AppShellInner({
                     onTouchStart={() => handleNavIntent(item.href)}
                     onClick={() => setMobileOpen(false)}
                     className={cn(
-                      "flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors",
+                      "flex items-center justify-between gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors",
                       isActive
                         ? "bg-primary/10 text-primary font-semibold"
                         : "text-muted-foreground hover:bg-muted hover:text-foreground"
                     )}
                   >
-                    <Icon className="h-4.5 w-4.5 shrink-0" />
-                    <span>{item.label}</span>
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Icon className="h-4.5 w-4.5 shrink-0" />
+                      <span className="truncate">{item.label}</span>
+                    </div>
+                    {badgeCount > 0 && (
+                      <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/30 shrink-0">
+                        {badgeCount}
+                      </span>
+                    )}
                   </Link>
                 );
               })}
@@ -481,11 +546,18 @@ function AppShellInner({
               prefetch={true}
               onTouchStart={() => handleNavIntent("/meals")}
               className={cn(
-                "flex flex-col items-center justify-center flex-1 py-1 text-[10px] font-medium transition-colors",
+                "relative flex flex-col items-center justify-center flex-1 py-1 text-[10px] font-medium transition-colors",
                 pathname === "/meals" ? "text-primary font-bold" : "text-muted-foreground hover:text-foreground"
               )}
             >
-              <UtensilsCrossed className="h-4.5 w-4.5 mb-0.5" />
+              <div className="relative">
+                <UtensilsCrossed className="h-4.5 w-4.5 mb-0.5" />
+                {skippedMealsCount > 0 && (
+                  <span className="absolute -top-1.5 -right-2.5 min-w-[15px] h-[15px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center leading-none">
+                    {skippedMealsCount > 9 ? "9+" : skippedMealsCount}
+                  </span>
+                )}
+              </div>
               <span>Meals</span>
             </Link>
 

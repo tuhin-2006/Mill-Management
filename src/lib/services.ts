@@ -23,8 +23,19 @@ import {
   Adjustment,
   TrashCategory,
   TrashItem,
+  EnteredMealDateSummary,
+  SkippedMealDateInfo,
+  MealEntryCoverage,
 } from "@/types";
-import { getPresetDateRange, getTodayInDhaka, getWeekdayName, isFridayDate } from "@/lib/date";
+import {
+  addDaysToDateString,
+  diffCalendarDays,
+  getPresetDateRange,
+  getTodayInDhaka,
+  getWeekdayName,
+  isFridayDate,
+  isValidDateString,
+} from "@/lib/date";
 import {
   buildEmailTrashRecord,
   buildMealTrashRecord,
@@ -951,6 +962,115 @@ export interface DashboardData {
   summary: GroupSummary;
   todayMeals: MealEntry[];
   recentDeposits: Deposit[];
+  mealCoverage: MealEntryCoverage;
+}
+
+/**
+ * Pure dynamic calculator that detects every entered meal date and every skipped past date
+ * starting from the first recorded meal date through yesterday (Asia/Dhaka).
+ * Zero-meal off-days that were explicitly saved in meal_entries count as entered, not skipped.
+ */
+export function computeMealEntryCoverage(
+  allMeals: Array<Pick<MealEntry, "meal_date" | "session" | "quantity" | "unit_price">>,
+  todayDate?: string
+): MealEntryCoverage {
+  const today = todayDate || getTodayInDhaka();
+  const enteredDates: Record<string, EnteredMealDateSummary> = {};
+  let firstMealDate: string | null = null;
+
+  for (const meal of allMeals) {
+    if (!isValidDateString(meal.meal_date)) continue;
+
+    const existing = enteredDates[meal.meal_date] || {
+      meal_date: meal.meal_date,
+      total_meals: 0,
+      lunch_count: 0,
+      dinner_count: 0,
+      total_cost: 0,
+      entry_rows_count: 0,
+    };
+
+    existing.entry_rows_count += 1;
+    const qty = Number(meal.quantity) || 0;
+    const unitPrice = Number(meal.unit_price) || 0;
+    if (qty > 0) {
+      existing.total_meals += qty;
+      existing.total_cost += qty * unitPrice;
+      if (meal.session === "lunch") existing.lunch_count += qty;
+      if (meal.session === "dinner") existing.dinner_count += qty;
+    }
+
+    enteredDates[meal.meal_date] = existing;
+
+    if (meal.meal_date <= today) {
+      if (!firstMealDate || meal.meal_date < firstMealDate) {
+        firstMealDate = meal.meal_date;
+      }
+    }
+  }
+
+  const isTodayEntered = Boolean(enteredDates[today]);
+  const skippedDates: SkippedMealDateInfo[] = [];
+  let totalTrackedDays = 0;
+
+  if (firstMealDate && firstMealDate < today) {
+    const yesterday = addDaysToDateString(today, -1);
+    let cursor = firstMealDate;
+    let guard = 0;
+    while (cursor <= yesterday && guard < 3660) {
+      totalTrackedDays += 1;
+      if (!enteredDates[cursor]) {
+        skippedDates.push({
+          meal_date: cursor,
+          day_name: getWeekdayName(cursor),
+          is_friday: isFridayDate(cursor),
+          days_ago: diffCalendarDays(cursor, today),
+        });
+      }
+      cursor = addDaysToDateString(cursor, 1);
+      guard += 1;
+    }
+    // Newest skipped day first so the most recent missed entry surfaces at the top
+    skippedDates.sort((a, b) => b.meal_date.localeCompare(a.meal_date));
+  }
+
+  return {
+    today_date: today,
+    first_meal_date: firstMealDate,
+    is_today_entered: isTodayEntered,
+    skipped_dates: skippedDates,
+    entered_dates: enteredDates,
+    total_tracked_days: totalTrackedDays,
+    total_entered_past_days: Math.max(0, totalTrackedDays - skippedDates.length),
+  };
+}
+
+/**
+ * Filters a MealEntryCoverage's skipped dates down to an optional [startDate, endDate] range.
+ */
+export function getSkippedDatesInRange(
+  coverage: MealEntryCoverage | null | undefined,
+  startDate?: string,
+  endDate?: string
+): SkippedMealDateInfo[] {
+  if (!coverage) return [];
+  return coverage.skipped_dates.filter((item) => {
+    if (startDate && item.meal_date < startDate) return false;
+    if (endDate && item.meal_date > endDate) return false;
+    return true;
+  });
+}
+
+/**
+ * Fetches dynamic meal entry coverage (entered vs skipped dates) using cached raw meal entries.
+ */
+export async function getMealEntryCoverage(
+  supabase: SupabaseClient
+): Promise<MealEntryCoverage> {
+  return withClientCache("meal_coverage", async () => {
+    const rawMeals = await getRawMealEntries(supabase);
+    return computeMealEntryCoverage(rawMeals);
+  });
 }
 
 function buildGroupSummaryFromTables(
@@ -1089,14 +1209,18 @@ export async function getDashboardData(
       allAdjustments
     );
 
+    const mealCoverage = computeMealEntryCoverage(allMeals, today);
+
     const dashboardData: DashboardData = {
       summary,
       todayMeals,
       recentDeposits: allDeposits.slice(0, 5),
+      mealCoverage,
     };
 
     setToCache("group_summary", summary);
     setToCache("deposits", allDeposits);
+    setToCache("meal_coverage", mealCoverage);
     return dashboardData;
   });
 }
@@ -2367,6 +2491,7 @@ export function warmClientDataForRole(
       getSettings(supabase),
       getMembers(supabase),
       getMealsForDate(supabase, today),
+      getMealEntryCoverage(supabase),
     ]).then(() => {
       // Phase 2: Staggered full ledger & email warmup when idle
       window.setTimeout(() => {
@@ -2427,6 +2552,7 @@ export function warmRouteData(
       getMembers(supabase),
       getSettings(supabase),
       getMealsForDate(supabase, today),
+      getMealEntryCoverage(supabase),
     ]);
   } else if (href === "/members" && role === "admin") {
     void Promise.allSettled([

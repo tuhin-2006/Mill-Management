@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useSearchParams } from "next/navigation";
 import {
   RotateCcw,
   Save,
@@ -16,12 +17,18 @@ import {
   Check,
   X,
   Edit2,
+  CalendarDays,
+  ArrowRight,
+  ChevronDown,
+  ChevronUp,
+  Clock,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import {
   getMembers,
   getSettings,
   getMealsForDate,
+  getMealEntryCoverage,
   saveDailyMeals,
   deleteDailyMeals,
   DEFAULT_SETTINGS,
@@ -33,12 +40,15 @@ import {
   getTodayInDhaka,
   getWeekdayName,
   isFridayDate,
+  isValidDateString,
   formatDate,
   formatFullDate,
   formatBDT,
 } from "@/lib/date";
-import { Member, MealEntry, Settings } from "@/types";
+import { Member, MealEntry, Settings, MealEntryCoverage } from "@/types";
 import { PageHeader } from "@/components/layout/page-header";
+import { SkippedMealsBanner } from "@/components/meals/skipped-meals-banner";
+import { MealEntryCalendar } from "@/components/meals/meal-entry-calendar";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -106,17 +116,48 @@ function computeInitialMealHydration(targetDate: string): {
 }
 
 export default function DailyMealEntryPage() {
+  return (
+    <React.Suspense
+      fallback={
+        <div className="py-20 text-center text-sm text-muted-foreground flex flex-col items-center justify-center gap-2">
+          <div className="h-6 w-6 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+          <span>Loading daily meal entry...</span>
+        </div>
+      }
+    >
+      <DailyMealEntryContent />
+    </React.Suspense>
+  );
+}
+
+function DailyMealEntryContent() {
+  const searchParams = useSearchParams();
   const { broadcastGroupSync } = useRealtime();
-  const [initialDate] = React.useState<string>(() => getTodayInDhaka());
-  const [selectedDate, setSelectedDate] = React.useState<string>(initialDate);
+  const today = getTodayInDhaka();
+  const dateParam = searchParams?.get("date");
+  const selectedDate = isValidDateString(dateParam) ? dateParam! : today;
+
+  const [manualMonth, setManualMonth] = React.useState<{
+    month: string;
+    forDate: string;
+  } | null>(null);
+  const calendarMonth =
+    manualMonth && manualMonth.forDate === selectedDate
+      ? manualMonth.month
+      : selectedDate.slice(0, 7);
+  const [isCalendarOpen, setIsCalendarOpen] = React.useState(true);
+
   const [members, setMembers] = React.useState<Member[]>(() => {
     return getCachedItem<Member[]>("members") || [];
   });
   const [settings, setSettings] = React.useState<Settings>(() => {
     return getCachedItem<Settings>("settings") || DEFAULT_SETTINGS;
   });
+  const [coverage, setCoverage] = React.useState<MealEntryCoverage | null>(() => {
+    return getCachedItem<MealEntryCoverage>("meal_coverage");
+  });
   const [initialHydration] = React.useState(() =>
-    computeInitialMealHydration(initialDate)
+    computeInitialMealHydration(selectedDate)
   );
 
   const [isLoading, setIsLoading] = React.useState(!initialHydration.ready);
@@ -139,7 +180,14 @@ export default function DailyMealEntryPage() {
 
   const weekday = getWeekdayName(selectedDate);
   const isFriday = isFridayDate(selectedDate);
-  const isToday = selectedDate === getTodayInDhaka();
+  const isToday = selectedDate === today;
+  const isSelectedDateSkipped = Boolean(
+    coverage?.skipped_dates.some((item) => item.meal_date === selectedDate)
+  );
+  const nextSkippedDate = React.useMemo(() => {
+    if (!coverage) return null;
+    return coverage.skipped_dates.find((item) => item.meal_date !== selectedDate) || null;
+  }, [coverage, selectedDate]);
 
   // Check if there are unsaved changes
   const isDirty = React.useMemo(() => {
@@ -150,13 +198,19 @@ export default function DailyMealEntryPage() {
   const isEntryCompleted = hasExistingRecord && !isEditingExisting;
   const showAttendanceSection = !hasExistingRecord || isEditingExisting;
 
+  // Keep activeDateRef synced for async race-condition safety
+  const activeDateRef = React.useRef(selectedDate);
+  React.useEffect(() => {
+    activeDateRef.current = selectedDate;
+  }, [selectedDate]);
+
   const loadDateMeals = React.useCallback(
     async (targetDate: string, currentMembers: Member[]) => {
       if (currentMembers.length === 0) return;
 
       // Apply synchronous cache if available before network check
       const cachedMeals = getCachedMealsForDate(targetDate);
-      if (cachedMeals !== null) {
+      if (cachedMeals !== null && activeDateRef.current === targetDate) {
         const { selections, foundAny } = buildInitialMealSelections(
           targetDate,
           currentMembers,
@@ -171,6 +225,7 @@ export default function DailyMealEntryPage() {
       try {
         const supabase = createClient();
         const existingMeals: MealEntry[] = await getMealsForDate(supabase, targetDate);
+        if (activeDateRef.current !== targetDate) return;
         const { selections, foundAny } = buildInitialMealSelections(
           targetDate,
           currentMembers,
@@ -188,7 +243,7 @@ export default function DailyMealEntryPage() {
     []
   );
 
-  // 1. Initial Load: Load members, settings, and initial meals in parallel
+  // 1. Initial Load: Load members, settings, initial meals, and skipped-date coverage in parallel
   const initialDateRef = React.useRef(selectedDate);
   React.useEffect(() => {
     let isMounted = true;
@@ -196,26 +251,30 @@ export default function DailyMealEntryPage() {
     async function loadInitial() {
       try {
         const supabase = createClient();
-        const [membersData, settingsData, existingMeals] = await Promise.all([
+        const [membersData, settingsData, existingMeals, coverageData] = await Promise.all([
           getMembers(supabase),
           getSettings(supabase),
           getMealsForDate(supabase, targetDate),
+          getMealEntryCoverage(supabase),
         ]);
 
         if (!isMounted) return;
         setMembers(membersData);
         setSettings(settingsData);
+        setCoverage(coverageData);
 
-        const { selections, foundAny } = buildInitialMealSelections(
-          targetDate,
-          membersData,
-          existingMeals
-        );
+        if (activeDateRef.current === targetDate) {
+          const { selections, foundAny } = buildInitialMealSelections(
+            targetDate,
+            membersData,
+            existingMeals
+          );
 
-        setMealSelections(selections);
-        setSavedSelections(selections);
-        setHasExistingRecord(foundAny);
-        setIsEditingExisting(false);
+          setMealSelections(selections);
+          setSavedSelections(selections);
+          setHasExistingRecord(foundAny);
+          setIsEditingExisting(false);
+        }
       } catch (err: unknown) {
         toast.error("Error loading data: " + (err instanceof Error ? err.message : ""));
       } finally {
@@ -239,15 +298,21 @@ export default function DailyMealEntryPage() {
     loadDateMeals(selectedDate, members);
   }, [selectedDate, loadDateMeals, members]);
 
-  // Real-time synchronization for meals and members
+  // Real-time synchronization for meals, members, and coverage
   useRealtimeSync(["meals", "members", "all"], () => {
+    const supabase = createClient();
+    void getMealEntryCoverage(supabase)
+      .then(setCoverage)
+      .catch(() => {});
     if (!isDirty && !isEditingExisting && members.length > 0) {
       void loadDateMeals(selectedDate, members);
     }
   });
 
-  // Date Change with unsaved changes guard
+  // Date Change with unsaved changes guard and instant URL sync
   const handleDateChange = (newDate: string) => {
+    if (!isValidDateString(newDate)) return;
+    if (newDate === selectedDate) return;
     if (isDirty) {
       if (
         !confirm(
@@ -258,7 +323,9 @@ export default function DailyMealEntryPage() {
       }
     }
     setIsEditingExisting(false);
-    setSelectedDate(newDate);
+    setManualMonth(null);
+    const nextUrl = newDate === today ? "/meals" : `/meals?date=${newDate}`;
+    window.history.replaceState(null, "", nextUrl);
   };
 
   const handleCancelEdit = () => {
@@ -377,11 +444,13 @@ export default function DailyMealEntryPage() {
       }));
 
       await saveDailyMeals(supabase, selectedDate, payload, effectiveMealPrice);
+      const updatedCoverage = await getMealEntryCoverage(supabase);
 
       const snapshot = Object.fromEntries(
         Object.entries(mealSelections).map(([id, val]) => [id, { ...val }])
       );
       setSavedSelections(snapshot);
+      setCoverage(updatedCoverage);
       setHasExistingRecord(true);
       setIsEditingExisting(false);
       setIsConfirmOpen(false);
@@ -409,6 +478,7 @@ export default function DailyMealEntryPage() {
       setIsSaving(true);
       const supabase = createClient();
       await deleteDailyMeals(supabase, selectedDate);
+      const updatedCoverage = await getMealEntryCoverage(supabase);
 
       // Reset local and saved state cleanly
       const resetMap: Record<string, { lunch: number; dinner: number }> = {};
@@ -417,6 +487,7 @@ export default function DailyMealEntryPage() {
       }
       setMealSelections(resetMap);
       setSavedSelections(resetMap);
+      setCoverage(updatedCoverage);
       setHasExistingRecord(false);
       setIsEditingExisting(false);
       broadcastGroupSync();
@@ -432,8 +503,66 @@ export default function DailyMealEntryPage() {
     <div className="space-y-6">
       <PageHeader
         title="Daily Meal Entry"
-        description="Manual meal tracking for lunch and dinner sessions."
+        description="Manual meal tracking for lunch and dinner sessions with automatic skipped-day detection."
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            {!isToday && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => handleDateChange(today)}
+                className="h-9 text-xs gap-1.5"
+              >
+                <Clock className="h-3.5 w-3.5 text-primary" />
+                <span>Jump to Today</span>
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setIsCalendarOpen((prev) => !prev)}
+              className="h-9 text-xs gap-1.5"
+            >
+              <CalendarDays className="h-4 w-4 text-primary" />
+              <span>{isCalendarOpen ? "Hide Calendar" : "Show Calendar"}</span>
+              {isCalendarOpen ? (
+                <ChevronUp className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" />
+              )}
+            </Button>
+          </div>
+        }
       />
+
+      {/* Dynamic Skipped Meal Entries Alert Banner */}
+      {coverage && coverage.skipped_dates.length > 0 && (
+        <SkippedMealsBanner
+          skippedDates={coverage.skipped_dates}
+          isTodayEntered={coverage.is_today_entered}
+          todayDate={coverage.today_date}
+          selectedDate={selectedDate}
+          totalTrackedDays={coverage.total_tracked_days}
+          totalEnteredPastDays={coverage.total_entered_past_days}
+          onSelectDate={handleDateChange}
+          showTodayPending={true}
+        />
+      )}
+
+      {/* Interactive Monthly Attendance Status Calendar */}
+      {isCalendarOpen && coverage && (
+        <MealEntryCalendar
+          coverage={coverage}
+          selectedDate={selectedDate}
+          viewedMonth={calendarMonth}
+          onMonthChange={(nextMonth) =>
+            setManualMonth({ month: nextMonth, forDate: selectedDate })
+          }
+          onSelectDate={handleDateChange}
+        />
+      )}
 
       {/* Date & Schedule Selector Bar */}
       <Card>
@@ -457,6 +586,11 @@ export default function DailyMealEntryPage() {
                   <Badge variant={isFriday ? "secondary" : "default"}>
                     {weekday}
                   </Badge>
+                  {isToday && (
+                    <Badge variant="outline" className="border-primary/30 text-primary text-[11px]">
+                      Today
+                    </Badge>
+                  )}
                   {isFriday && (
                     <span className="text-xs text-amber-600 dark:text-amber-400 font-medium flex items-center gap-1">
                       <Info className="h-3.5 w-3.5 shrink-0" />
@@ -483,9 +617,14 @@ export default function DailyMealEntryPage() {
                 <Badge variant="outline" className="border-amber-500/30 text-amber-700 dark:text-amber-400 text-xs px-2.5 py-1">
                   {isDirty ? "Editing Saved Record (Unsaved)" : "Updating Saved Record"}
                 </Badge>
+              ) : isSelectedDateSkipped ? (
+                <Badge variant="destructive" className="text-xs px-3 py-1 gap-1.5 font-bold">
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  <span>Skipped Date — Entry Missing!</span>
+                </Badge>
               ) : (
                 <Badge variant="outline" className="text-muted-foreground text-xs px-2.5 py-1">
-                  New Entry
+                  {isToday ? "Today's New Entry" : "New Entry"}
                 </Badge>
               )}
             </div>
@@ -518,6 +657,36 @@ export default function DailyMealEntryPage() {
                 </div>
               )}
             </div>
+
+            {nextSkippedDate ? (
+              <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-2.5">
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  onClick={() => handleDateChange(nextSkippedDate.meal_date)}
+                  className="gap-1.5 h-9 text-xs shadow-xs"
+                >
+                  <span>
+                    Enter Next Skipped Date ({formatDate(nextSkippedDate.meal_date)} • {nextSkippedDate.day_name})
+                  </span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            ) : coverage && !coverage.is_today_entered && !isToday ? (
+              <div className="pt-2 flex justify-center">
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  onClick={() => handleDateChange(today)}
+                  className="gap-1.5 h-9 text-xs shadow-xs"
+                >
+                  <span>Record Today&apos;s Meals ({formatDate(today)})</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            ) : null}
           </CardContent>
         </Card>
       )}
@@ -1082,7 +1251,13 @@ export default function DailyMealEntryPage() {
                   className="gap-2 px-6 w-full sm:w-auto h-11 sm:h-9 text-sm font-semibold shadow-sm"
                 >
                   <Save className="h-4 w-4" />
-                  <span>{hasExistingRecord ? "Update Daily Meals" : "Save Daily Meals"}</span>
+                  <span>
+                    {hasExistingRecord
+                      ? "Update Daily Meals"
+                      : totalDailyMeals === 0
+                      ? "Save as Off Day (0 Meals)"
+                      : "Save Daily Meals"}
+                  </span>
                 </Button>
               </div>
             )}

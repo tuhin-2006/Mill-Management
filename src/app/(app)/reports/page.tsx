@@ -14,10 +14,13 @@ import {
   getGroupSummary,
   getCurrentUserProfile,
   getGroupAggregateLedger,
+  getMealEntryCoverage,
+  getSkippedDatesInRange,
   getCachedItem,
 } from "@/lib/services";
 import { useRealtime } from "@/lib/realtime/realtime-provider";
 import { DailyTableFilterBar, MemberTableFilterBar } from "@/components/shared/table-filter-bar";
+import { SkippedMealsBanner } from "@/components/meals/skipped-meals-banner";
 import {
   DailyActivityFilter,
   DailySortOrder,
@@ -28,7 +31,7 @@ import {
 } from "@/lib/table-filters";
 import { formatBDT, formatDate, getTodayInDhaka, getPresetDateRange, DatePreset } from "@/lib/date";
 import { downloadCSV } from "@/lib/csv";
-import { DailyLedgerRow, GroupAggregateReport, GroupSummary, MemberSummary, UserRole } from "@/types";
+import { DailyLedgerRow, GroupAggregateReport, GroupSummary, MealEntryCoverage, MemberSummary, UserRole } from "@/types";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -87,6 +90,10 @@ export default function ReportsPage() {
       return getCachedItem<GroupAggregateReport>(`group_aggregate_${firstDayOfMonth}_${today}`)?.lifetime.total_expenses || 0;
     }
     return getCachedItem<GroupSummary>("group_summary")?.total_group_expense || 0;
+  });
+  const [mealCoverage, setMealCoverage] = React.useState<MealEntryCoverage | null>(() => {
+    if (resolvedInitialRole !== "admin") return null;
+    return getCachedItem<MealEntryCoverage>("meal_coverage");
   });
 
   React.useEffect(() => {
@@ -149,15 +156,17 @@ export default function ReportsPage() {
             setGroupLifetimeExpenses(cachedSum.total_group_expense);
           }
 
-          const [ledgerData, summaryData] = await Promise.all([
+          const [ledgerData, summaryData, coverageData] = await Promise.all([
             getDailyLedger(supabase, startDate || undefined, endDate || undefined),
             getGroupSummary(supabase),
+            getMealEntryCoverage(supabase),
           ]);
 
           setLedgerRows(ledgerData);
           setMemberSummaries(summaryData.member_summaries);
           setGroupLifetimeDeposits(summaryData.total_group_deposit + (summaryData.total_group_adjustment ?? 0));
           setGroupLifetimeExpenses(summaryData.total_group_expense);
+          setMealCoverage(coverageData);
         }
       } catch (err: unknown) {
         toast.error("Failed to load report data: " + (err instanceof Error ? err.message : ""));
@@ -196,6 +205,11 @@ export default function ReportsPage() {
   // Group balance
   const totalDeposits = groupLifetimeDeposits;
   const totalNetBalance = groupLifetimeDeposits - groupLifetimeExpenses;
+
+  const periodSkippedDates = React.useMemo(() => {
+    if (userRole !== "admin") return [];
+    return getSkippedDatesInRange(mealCoverage, startDate || undefined, endDate || undefined);
+  }, [userRole, mealCoverage, startDate, endDate]);
 
   // Export Complete Report CSV
   const handleExportFullCSV = () => {
@@ -537,6 +551,16 @@ export default function ReportsPage() {
             </div>
           </CardContent>
         </Card>
+      )}
+
+      {/* Skipped Dates Alert for Admin inside Period */}
+      {userRole === "admin" && periodSkippedDates.length > 0 && (
+        <SkippedMealsBanner
+          skippedDates={periodSkippedDates}
+          isTodayEntered={mealCoverage?.is_today_entered ?? true}
+          todayDate={mealCoverage?.today_date}
+          compact={true}
+        />
       )}
 
       {/* Aggregate Daily Table (Viewer & Admin) */}

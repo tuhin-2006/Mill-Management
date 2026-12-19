@@ -8,8 +8,10 @@ import {
 import {
   getDashboardData,
   getMemberPersonalStatement,
+  computeMealEntryCoverage,
 } from "@/lib/services";
-import { Deposit, MealEntry, GroupSummary, UserRole } from "@/types";
+import { getTodayInDhaka } from "@/lib/date";
+import { Deposit, MealEntry, GroupSummary, UserRole, MealEntryCoverage } from "@/types";
 import { MemberDashboard } from "@/components/dashboard/member-dashboard";
 import { GroupLedgerViewerDashboard } from "@/components/dashboard/viewer-dashboard";
 import { AdminDashboard } from "@/components/dashboard/admin-dashboard";
@@ -45,6 +47,7 @@ async function DashboardDataSection({
   let summary: GroupSummary;
   let recentDeposits: Deposit[] = [];
   let todayMeals: MealEntry[] = [];
+  let mealCoverage: MealEntryCoverage;
   let isTableMissing = false;
 
   try {
@@ -52,13 +55,15 @@ async function DashboardDataSection({
     summary = data.summary;
     recentDeposits = data.recentDeposits;
     todayMeals = data.todayMeals;
+    mealCoverage = data.mealCoverage;
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "";
     if (msg.includes("does not exist") || msg.includes("PGRST205") || msg.includes("schema cache")) {
       isTableMissing = true;
     }
+    const fallbackToday = getTodayInDhaka();
     summary = {
-      today_date: new Date().toISOString().split("T")[0],
+      today_date: fallbackToday,
       today_total_meals: 0,
       today_total_cost: 0,
       today_lunch_count: 0,
@@ -70,6 +75,7 @@ async function DashboardDataSection({
       total_members_count: 0,
       member_summaries: [],
     };
+    mealCoverage = computeMealEntryCoverage([], fallbackToday);
   }
 
   return (
@@ -77,6 +83,7 @@ async function DashboardDataSection({
       initialSummary={summary}
       initialRecentDeposits={recentDeposits}
       initialTodayMeals={todayMeals}
+      initialMealCoverage={mealCoverage}
       isTableMissing={isTableMissing}
       ssrNonce={ssrNonce}
     />

@@ -305,3 +305,113 @@ export function formatTrashRemainingTime(expiresAt: string): {
   };
 }
 
+/**
+ * Validates whether a string is a strictly valid YYYY-MM-DD calendar date.
+ */
+export function isValidDateString(dateString?: string | null): boolean {
+  if (!dateString) return false;
+  const trimmed = dateString.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return false;
+  const [y, m, d] = trimmed.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
+/**
+ * Adds or subtracts whole calendar days to a YYYY-MM-DD date string safely in UTC.
+ */
+export function addDaysToDateString(dateString: string, deltaDays: number): string {
+  const [y, m, d] = dateString.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  const year = dt.getUTCFullYear();
+  const month = String(dt.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(dt.getUTCDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+/**
+ * Computes exact whole calendar days between two YYYY-MM-DD dates (toDate - fromDate).
+ */
+export function diffCalendarDays(fromDate: string, toDate: string): number {
+  const [fy, fm, fd] = fromDate.split("-").map(Number);
+  const [ty, tm, td] = toDate.split("-").map(Number);
+  const fromMs = Date.UTC(fy, fm - 1, fd);
+  const toMs = Date.UTC(ty, tm - 1, td);
+  return Math.round((toMs - fromMs) / 86_400_000);
+}
+
+/**
+ * Formats a YYYY-MM-DD date string into a compact label (e.g. "18 Dec").
+ */
+export function formatShortDate(dateString?: string | null): string {
+  if (!dateString) return "";
+  if (isValidDateString(dateString)) {
+    const [y, m, d] = dateString.trim().split("-").map(Number);
+    const noonUtc = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+    return new Intl.DateTimeFormat("en-GB", {
+      timeZone: DHAKA_TIMEZONE,
+      day: "numeric",
+      month: "short",
+    }).format(noonUtc);
+  }
+  return formatDate(dateString);
+}
+
+/**
+ * Returns bilingual relative age labels for a past day offset.
+ */
+export function formatDaysAgoLabel(daysAgo: number): { en: string; bn: string } {
+  if (daysAgo <= 0) return { en: "Today", bn: "আজ" };
+  if (daysAgo === 1) return { en: "Yesterday", bn: "গতকাল" };
+  return {
+    en: `${daysAgo} days ago`,
+    bn: `${toBanglaDigits(daysAgo)} দিন আগে`,
+  };
+}
+
+/**
+ * Shifts a YYYY-MM month key by deltaMonths.
+ */
+export function shiftYearMonth(yearMonth: string, deltaMonths: number): string {
+  const [y, m] = yearMonth.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1 + deltaMonths, 1));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+/**
+ * Formats a YYYY-MM month key into "December 2026".
+ */
+export function getMonthTitle(yearMonth: string): string {
+  const [y, m] = yearMonth.split("-").map(Number);
+  if (!y || !m) return yearMonth;
+  const noonUtc = new Date(Date.UTC(y, m - 1, 15, 12, 0, 0));
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: DHAKA_TIMEZONE,
+    month: "long",
+    year: "numeric",
+  }).format(noonUtc);
+}
+
+/**
+ * Generates Sunday-start calendar grid dates and leading blank count for a YYYY-MM month.
+ */
+export function getMonthCalendarGrid(yearMonth: string): {
+  leadingBlanks: number;
+  dates: string[];
+} {
+  const [y, m] = yearMonth.split("-").map(Number);
+  if (!y || !m) return { leadingBlanks: 0, dates: [] };
+  const firstDay = new Date(Date.UTC(y, m - 1, 1));
+  const leadingBlanks = firstDay.getUTCDay(); // 0 = Sun ... 6 = Sat
+  const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const dates: string[] = [];
+  for (let d = 1; d <= daysInMonth; d++) {
+    dates.push(`${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`);
+  }
+  return { leadingBlanks, dates };
+}
+

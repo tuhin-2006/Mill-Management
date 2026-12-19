@@ -14,9 +14,10 @@ import {
   Moon,
   Sparkles,
   CheckCircle2,
-  AlertCircle,
   FileText,
   Calendar,
+  AlertTriangle,
+  Clock,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -24,15 +25,17 @@ import {
   getCachedItem,
   setToCache,
   syncSsrDashboardCache,
+  computeMealEntryCoverage,
   type DashboardData,
 } from "@/lib/services";
 import { formatBDT, formatFullDate, formatDate } from "@/lib/date";
-import { Deposit, MealEntry, GroupSummary } from "@/types";
+import { Deposit, MealEntry, GroupSummary, MealEntryCoverage } from "@/types";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { MigrationAlert } from "@/components/shared/migration-alert";
 import { MemberBalanceTable } from "@/components/dashboard/member-balance-table";
+import { SkippedMealsBanner } from "@/components/meals/skipped-meals-banner";
 import { useRealtimeSync } from "@/hooks/use-realtime-sync";
 
 const AVATAR_COLORS = [
@@ -66,6 +69,7 @@ interface AdminDashboardProps {
   initialSummary: GroupSummary;
   initialRecentDeposits: Deposit[];
   initialTodayMeals: MealEntry[];
+  initialMealCoverage?: MealEntryCoverage;
   isTableMissing?: boolean;
   ssrNonce?: string;
 }
@@ -74,10 +78,19 @@ export function AdminDashboard({
   initialSummary,
   initialRecentDeposits,
   initialTodayMeals,
+  initialMealCoverage,
   isTableMissing = false,
   ssrNonce,
 }: AdminDashboardProps) {
   const cachedDash = React.useMemo(() => getCachedItem<DashboardData>("dashboard_data"), []);
+  const resolvedInitialCoverage = React.useMemo(
+    () =>
+      cachedDash?.mealCoverage ||
+      initialMealCoverage ||
+      computeMealEntryCoverage(initialTodayMeals, initialSummary.today_date),
+    [cachedDash, initialMealCoverage, initialTodayMeals, initialSummary.today_date]
+  );
+
   const [summary, setSummary] = React.useState<GroupSummary>(
     () => cachedDash?.summary || initialSummary
   );
@@ -87,6 +100,9 @@ export function AdminDashboard({
   const [todayMeals, setTodayMeals] = React.useState<MealEntry[]>(
     () => cachedDash?.todayMeals || initialTodayMeals
   );
+  const [mealCoverage, setMealCoverage] = React.useState<MealEntryCoverage>(
+    () => resolvedInitialCoverage
+  );
 
   const refreshData = React.useCallback(async () => {
     try {
@@ -95,12 +111,15 @@ export function AdminDashboard({
       setSummary(data.summary);
       setRecentDeposits(data.recentDeposits);
       setTodayMeals(data.todayMeals);
+      setMealCoverage(data.mealCoverage);
     } catch (err) {
       console.error("Failed to auto-refresh admin dashboard:", err);
     }
   }, []);
 
   React.useEffect(() => {
+    const coverageToCache =
+      initialMealCoverage || computeMealEntryCoverage(initialTodayMeals, initialSummary.today_date);
     syncSsrDashboardCache(
       ssrNonce,
       "dashboard_data",
@@ -109,15 +128,24 @@ export function AdminDashboard({
           summary: initialSummary,
           todayMeals: initialTodayMeals,
           recentDeposits: initialRecentDeposits,
+          mealCoverage: coverageToCache,
         });
         setToCache("group_summary", initialSummary);
         setToCache(`meals_date_${initialSummary.today_date}`, initialTodayMeals);
+        setToCache("meal_coverage", coverageToCache);
       },
       () => {
         void refreshData();
       }
     );
-  }, [ssrNonce, initialSummary, initialTodayMeals, initialRecentDeposits, refreshData]);
+  }, [
+    ssrNonce,
+    initialSummary,
+    initialTodayMeals,
+    initialRecentDeposits,
+    initialMealCoverage,
+    refreshData,
+  ]);
 
   // Real-time synchronization for manager dashboard
   useRealtimeSync(["meals", "deposits", "members", "settings", "all"], () => {
@@ -151,6 +179,33 @@ export function AdminDashboard({
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
                 <span>System Active</span>
               </span>
+              {mealCoverage.skipped_dates.length > 0 ? (
+                <Link
+                  href={`/meals?date=${mealCoverage.skipped_dates[0].meal_date}`}
+                  prefetch={true}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/35 hover:bg-rose-500/25 transition-colors"
+                >
+                  <AlertTriangle className="h-3 w-3" />
+                  <span>
+                    {mealCoverage.skipped_dates.length}{" "}
+                    {mealCoverage.skipped_dates.length === 1 ? "Day" : "Days"} Skipped
+                  </span>
+                </Link>
+              ) : !mealCoverage.is_today_entered ? (
+                <Link
+                  href={`/meals?date=${summary.today_date}`}
+                  prefetch={true}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/35 hover:bg-amber-500/25 transition-colors"
+                >
+                  <Clock className="h-3 w-3" />
+                  <span>Today&apos;s Entry Pending</span>
+                </Link>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25">
+                  <CheckCircle2 className="h-3 w-3" />
+                  <span>All Meals Entered</span>
+                </span>
+              )}
             </div>
             <h1 className="text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight text-foreground">
               Welcome back, Manager 👋
@@ -189,6 +244,18 @@ export function AdminDashboard({
 
       {/* Migration Alert */}
       <MigrationAlert isTableMissing={isTableMissing} />
+
+      {/* Skipped Meal Entries Alert (Only displayed when past dates were skipped) */}
+      {mealCoverage.skipped_dates.length > 0 && (
+        <SkippedMealsBanner
+          skippedDates={mealCoverage.skipped_dates}
+          isTodayEntered={mealCoverage.is_today_entered}
+          todayDate={mealCoverage.today_date}
+          totalTrackedDays={mealCoverage.total_tracked_days}
+          totalEnteredPastDays={mealCoverage.total_entered_past_days}
+          showTodayPending={true}
+        />
+      )}
 
       {/* Key Metric Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -368,9 +435,9 @@ export function AdminDashboard({
                 {todayMeals.reduce((acc, m) => acc + m.quantity, 0)} meals recorded)
               </p>
             </div>
-            <Link href="/meals" prefetch={true}>
+            <Link href={`/meals?date=${summary.today_date}`} prefetch={true}>
               <Button variant="ghost" size="sm" className="h-8 text-xs gap-1">
-                <span>Edit Today</span>
+                <span>{todayMeals.length === 0 ? "Record Today" : "Edit Today"}</span>
                 <ArrowRight className="h-3 w-3" />
               </Button>
             </Link>
@@ -378,21 +445,35 @@ export function AdminDashboard({
           <CardContent>
             {todayMeals.length === 0 ? (
               <div className="py-8 text-center space-y-2.5">
-                <div className="h-10 w-10 rounded-full bg-muted/60 flex items-center justify-center mx-auto text-muted-foreground">
-                  <UtensilsCrossed className="h-5 w-5" />
+                <div className="h-10 w-10 rounded-full bg-amber-500/15 border border-amber-500/30 flex items-center justify-center mx-auto text-amber-600 dark:text-amber-400">
+                  <Clock className="h-5 w-5" />
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  No meals have been recorded yet for today.
+                  আজকের ({formatDate(summary.today_date)}) মিল এন্ট্রি এখনও দেওয়া হয়নি।
                 </p>
-                <Link href="/meals" prefetch={true}>
+                <Link href={`/meals?date=${summary.today_date}`} prefetch={true}>
                   <Button variant="outline" size="sm" className="h-8 text-xs">
-                    Record Meals Now
+                    Record Today&apos;s Meals
                   </Button>
                 </Link>
               </div>
+            ) : summary.today_total_meals === 0 ? (
+              <div className="py-8 text-center space-y-2.5">
+                <div className="h-10 w-10 rounded-full bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center mx-auto text-emerald-600 dark:text-emerald-400">
+                  <CheckCircle2 className="h-5 w-5" />
+                </div>
+                <p className="text-xs font-medium text-foreground">
+                  Off Day — 0 Meals Recorded Today
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  আজ কোনো মিল চলেনি হিসেবে সংরক্ষিত রয়েছে।
+                </p>
+              </div>
             ) : (
               <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
-                {todayMeals.map((entry) => {
+                {todayMeals
+                  .filter((entry) => entry.quantity > 0)
+                  .map((entry) => {
                   const memberName = entry.member?.name || "Member";
                   const avatarColor = getAvatarColor(memberName);
                   const initials = getInitials(memberName);

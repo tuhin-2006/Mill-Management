@@ -22,8 +22,14 @@ import {
   X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import { getPeriodLedgerReport, getCachedItem } from "@/lib/services";
+import {
+  getPeriodLedgerReport,
+  getMealEntryCoverage,
+  getSkippedDatesInRange,
+  getCachedItem,
+} from "@/lib/services";
 import { useRealtimeSync } from "@/hooks/use-realtime-sync";
+import { SkippedMealsBanner } from "@/components/meals/skipped-meals-banner";
 import {
   DailyTableFilterBar,
   DepositSortControls,
@@ -57,6 +63,7 @@ import {
   DateGroupedPayment,
   PeriodMemberStatement,
   Member,
+  MealEntryCoverage,
 } from "@/types";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
@@ -117,6 +124,9 @@ function LedgerPageContent() {
     const initialKey = `period_ledger_${defaultRange.startDate || "all"}_${defaultRange.endDate || "all"}_${initialMember || "all"}`;
     return getCachedItem<PeriodLedgerReport>(initialKey);
   });
+  const [mealCoverage, setMealCoverage] = React.useState<MealEntryCoverage | null>(() => {
+    return getCachedItem<MealEntryCoverage>("meal_coverage");
+  });
   const [isLoading, setIsLoading] = React.useState(!report);
 
   const fetchLedger = React.useCallback(async (showLoading = true) => {
@@ -132,8 +142,12 @@ function LedgerPageContent() {
         }
       }
       const supabase = createClient();
-      const data = await getPeriodLedgerReport(supabase, startDate, endDate, selectedMemberId);
+      const [data, coverageData] = await Promise.all([
+        getPeriodLedgerReport(supabase, startDate, endDate, selectedMemberId),
+        getMealEntryCoverage(supabase),
+      ]);
       setReport(data);
+      setMealCoverage(coverageData);
     } catch (err: unknown) {
       toast.error("Failed to load ledger: " + (err instanceof Error ? err.message : ""));
     } finally {
@@ -323,6 +337,10 @@ function LedgerPageContent() {
     });
     return grouped;
   }, [filteredPayments, paymentSortOrder]);
+
+  const periodSkippedDates = React.useMemo(() => {
+    return getSkippedDatesInRange(mealCoverage, startDate || undefined, endDate || undefined);
+  }, [mealCoverage, startDate, endDate]);
 
   const isPreviousDue = (report?.opening.balance ?? 0) < 0;
   const isClosingPositive = (report?.closing.balance ?? 0) >= 0;
@@ -713,6 +731,14 @@ function LedgerPageContent() {
           ========================================================================= */}
       {activeTab === "daily" && (
         <div className="space-y-6">
+          {periodSkippedDates.length > 0 && (
+            <SkippedMealsBanner
+              skippedDates={periodSkippedDates}
+              isTodayEntered={mealCoverage?.is_today_entered ?? true}
+              todayDate={mealCoverage?.today_date}
+              compact={true}
+            />
+          )}
           <Card className="border-border shadow-xs">
             <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-border/60">
               <div>

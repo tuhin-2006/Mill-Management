@@ -113,6 +113,32 @@ export interface DailyMealEntryState {
   unit_price: number;
 }
 
+export interface EnteredMealDateSummary {
+  meal_date: string;
+  total_meals: number;
+  lunch_count: number;
+  dinner_count: number;
+  total_cost: number;
+  entry_rows_count: number;
+}
+
+export interface SkippedMealDateInfo {
+  meal_date: string;
+  day_name: string;
+  is_friday: boolean;
+  days_ago: number;
+}
+
+export interface MealEntryCoverage {
+  today_date: string;
+  first_meal_date: string | null;
+  is_today_entered: boolean;
+  skipped_dates: SkippedMealDateInfo[];
+  entered_dates: Record<string, EnteredMealDateSummary>;
+  total_tracked_days: number;
+  total_entered_past_days: number;
+}
+
 export interface DailyMemberMealDetail {
   member_id: string;
   member_name: string;
