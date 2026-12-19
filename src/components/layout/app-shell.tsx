@@ -122,9 +122,16 @@ function AppShellInner({
   const [mobileOpen, setMobileOpen] = React.useState(false);
   const [isCollapsed, setIsCollapsed] = React.useState(false);
   const [isLoggingOut, setIsLoggingOut] = React.useState(false);
-  const [skippedMealsCount, setSkippedMealsCount] = React.useState<number>(() => {
-    if (userRole !== "admin") return 0;
-    return getCachedItem<MealEntryCoverage>("meal_coverage")?.skipped_dates.length || 0;
+  const [missedInfo, setMissedInfo] = React.useState<{
+    count: number;
+    latestDate: string | null;
+  }>(() => {
+    if (userRole !== "admin") return { count: 0, latestDate: null };
+    const cached = getCachedItem<MealEntryCoverage>("meal_coverage");
+    return {
+      count: cached?.skipped_dates.length || 0,
+      latestDate: cached?.skipped_dates[0]?.meal_date || null,
+    };
   });
 
   const navItems: NavItem[] = React.useMemo(() => {
@@ -136,7 +143,10 @@ function AppShellInner({
     try {
       const supabase = createClient();
       const cov = await getMealEntryCoverage(supabase);
-      setSkippedMealsCount(cov.skipped_dates.length);
+      setMissedInfo({
+        count: cov.skipped_dates.length,
+        latestDate: cov.skipped_dates[0]?.meal_date || null,
+      });
     } catch {
       // Keep UI resilient if tables are not initialized yet
     }
@@ -282,7 +292,7 @@ function AppShellInner({
   }, [userRole, memberName]);
 
   return (
-    <div className="min-h-screen bg-background text-foreground flex flex-col md:flex-row w-full overflow-x-hidden">
+    <div className="min-h-screen bg-background text-foreground flex flex-col md:flex-row w-full overflow-x-clip">
       {/* Desktop Collapsible Sidebar */}
       <aside
         className={cn(
@@ -323,44 +333,75 @@ function AppShellInner({
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = pathname === item.href;
-            const badgeCount =
-              item.href === "/meals" && skippedMealsCount > 0 ? skippedMealsCount : 0;
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                prefetch={true}
-                onMouseEnter={() => handleNavIntent(item.href)}
-                onFocus={() => handleNavIntent(item.href)}
-                onTouchStart={() => handleNavIntent(item.href)}
-                title={
-                  isCollapsed
-                    ? badgeCount > 0
-                      ? `${item.label} (${badgeCount} skipped)`
+            const isMealsItem = item.href === "/meals";
+            const badgeCount = isMealsItem && missedInfo.count > 0 ? missedInfo.count : 0;
+            const latestSkippedHref =
+              isMealsItem && missedInfo.latestDate
+                ? `/meals?date=${missedInfo.latestDate}#entry`
+                : item.href;
+
+            if (isCollapsed) {
+              return (
+                <Link
+                  key={item.href}
+                  href={badgeCount > 0 ? latestSkippedHref : item.href}
+                  prefetch={true}
+                  onMouseEnter={() => handleNavIntent(item.href)}
+                  onFocus={() => handleNavIntent(item.href)}
+                  onTouchStart={() => handleNavIntent(item.href)}
+                  title={
+                    badgeCount > 0
+                      ? `${item.label} (${badgeCount} missed — click to jump)`
                       : item.label
-                    : undefined
-                }
+                  }
+                  className={cn(
+                    "flex items-center justify-center px-2 py-2 text-sm font-medium rounded-lg transition-colors group relative",
+                    isActive
+                      ? "bg-primary/10 text-primary font-semibold"
+                      : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                  )}
+                >
+                  <Icon className="h-4 w-4 shrink-0 transition-transform group-hover:scale-105" />
+                  {badgeCount > 0 && (
+                    <span className="absolute top-1.5 right-2 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-card" />
+                  )}
+                </Link>
+              );
+            }
+
+            return (
+              <div
+                key={item.href}
                 className={cn(
-                  "flex items-center justify-between gap-2 px-3 py-2 text-sm font-medium rounded-lg transition-colors group relative",
+                  "flex items-center justify-between gap-1 rounded-lg transition-colors group pr-2",
                   isActive
                     ? "bg-primary/10 text-primary font-semibold"
-                    : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                  isCollapsed && "justify-center px-2"
+                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
                 )}
               >
-                <div className={cn("flex items-center gap-3 min-w-0", isCollapsed && "justify-center")}>
+                <Link
+                  href={item.href}
+                  prefetch={true}
+                  onMouseEnter={() => handleNavIntent(item.href)}
+                  onFocus={() => handleNavIntent(item.href)}
+                  onTouchStart={() => handleNavIntent(item.href)}
+                  className="flex items-center gap-3 px-3 py-2 text-sm font-medium flex-1 min-w-0"
+                >
                   <Icon className="h-4 w-4 shrink-0 transition-transform group-hover:scale-105" />
-                  {!isCollapsed && <span className="truncate">{item.label}</span>}
-                </div>
-                {badgeCount > 0 &&
-                  (isCollapsed ? (
-                    <span className="absolute top-1.5 right-2 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-card" />
-                  ) : (
-                    <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/30 shrink-0">
-                      {badgeCount}
-                    </span>
-                  ))}
-              </Link>
+                  <span className="truncate">{item.label}</span>
+                </Link>
+                {badgeCount > 0 && (
+                  <Link
+                    href={latestSkippedHref}
+                    prefetch={true}
+                    onMouseEnter={() => handleNavIntent("/meals")}
+                    title={`Jump straight to ${missedInfo.latestDate} (${badgeCount} missed)`}
+                    className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/35 hover:bg-rose-500 hover:text-white transition-colors shrink-0"
+                  >
+                    {badgeCount}
+                  </Link>
+                )}
+              </div>
             );
           })}
         </nav>
@@ -470,33 +511,45 @@ function AppShellInner({
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = pathname === item.href;
-                const badgeCount =
-                  item.href === "/meals" && skippedMealsCount > 0 ? skippedMealsCount : 0;
+                const isMealsItem = item.href === "/meals";
+                const badgeCount = isMealsItem && missedInfo.count > 0 ? missedInfo.count : 0;
+                const latestSkippedHref =
+                  isMealsItem && missedInfo.latestDate
+                    ? `/meals?date=${missedInfo.latestDate}#entry`
+                    : item.href;
                 return (
-                  <Link
+                  <div
                     key={item.href}
-                    href={item.href}
-                    prefetch={true}
-                    onMouseEnter={() => handleNavIntent(item.href)}
-                    onTouchStart={() => handleNavIntent(item.href)}
-                    onClick={() => setMobileOpen(false)}
                     className={cn(
-                      "flex items-center justify-between gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors",
+                      "flex items-center justify-between gap-1 rounded-lg transition-colors pr-2",
                       isActive
                         ? "bg-primary/10 text-primary font-semibold"
                         : "text-muted-foreground hover:bg-muted hover:text-foreground"
                     )}
                   >
-                    <div className="flex items-center gap-3 min-w-0">
+                    <Link
+                      href={item.href}
+                      prefetch={true}
+                      onMouseEnter={() => handleNavIntent(item.href)}
+                      onTouchStart={() => handleNavIntent(item.href)}
+                      onClick={() => setMobileOpen(false)}
+                      className="flex items-center gap-3 px-3 py-2.5 text-sm font-medium flex-1 min-w-0"
+                    >
                       <Icon className="h-4.5 w-4.5 shrink-0" />
                       <span className="truncate">{item.label}</span>
-                    </div>
+                    </Link>
                     {badgeCount > 0 && (
-                      <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/30 shrink-0">
+                      <Link
+                        href={latestSkippedHref}
+                        prefetch={true}
+                        onClick={() => setMobileOpen(false)}
+                        title={`Jump to ${missedInfo.latestDate}`}
+                        className="inline-flex items-center justify-center min-w-[22px] h-5.5 px-1.5 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/35 hover:bg-rose-500 hover:text-white transition-colors shrink-0"
+                      >
                         {badgeCount}
-                      </span>
+                      </Link>
                     )}
-                  </Link>
+                  </div>
                 );
               })}
             </nav>
@@ -542,7 +595,11 @@ function AppShellInner({
         {userRole === "admin" && (
           <>
             <Link
-              href="/meals"
+              href={
+                missedInfo.count > 0 && missedInfo.latestDate
+                  ? `/meals?date=${missedInfo.latestDate}#entry`
+                  : "/meals"
+              }
               prefetch={true}
               onTouchStart={() => handleNavIntent("/meals")}
               className={cn(
@@ -552,9 +609,9 @@ function AppShellInner({
             >
               <div className="relative">
                 <UtensilsCrossed className="h-4.5 w-4.5 mb-0.5" />
-                {skippedMealsCount > 0 && (
+                {missedInfo.count > 0 && (
                   <span className="absolute -top-1.5 -right-2.5 min-w-[15px] h-[15px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center leading-none">
-                    {skippedMealsCount > 9 ? "9+" : skippedMealsCount}
+                    {missedInfo.count > 9 ? "9+" : missedInfo.count}
                   </span>
                 )}
               </div>

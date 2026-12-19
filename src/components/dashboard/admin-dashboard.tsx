@@ -16,7 +16,6 @@ import {
   CheckCircle2,
   FileText,
   Calendar,
-  AlertTriangle,
   Clock,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -179,31 +178,10 @@ export function AdminDashboard({
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
                 <span>System Active</span>
               </span>
-              {mealCoverage.skipped_dates.length > 0 ? (
-                <Link
-                  href={`/meals?date=${mealCoverage.skipped_dates[0].meal_date}`}
-                  prefetch={true}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/35 hover:bg-rose-500/25 transition-colors"
-                >
-                  <AlertTriangle className="h-3 w-3" />
-                  <span>
-                    {mealCoverage.skipped_dates.length}{" "}
-                    {mealCoverage.skipped_dates.length === 1 ? "Day" : "Days"} Skipped
-                  </span>
-                </Link>
-              ) : !mealCoverage.is_today_entered ? (
-                <Link
-                  href={`/meals?date=${summary.today_date}`}
-                  prefetch={true}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/35 hover:bg-amber-500/25 transition-colors"
-                >
-                  <Clock className="h-3 w-3" />
-                  <span>Today&apos;s Entry Pending</span>
-                </Link>
-              ) : (
+              {mealCoverage.skipped_dates.length === 0 && mealCoverage.is_today_entered && (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25">
                   <CheckCircle2 className="h-3 w-3" />
-                  <span>All Meals Entered</span>
+                  <span>All Meals Up to Date</span>
                 </span>
               )}
             </div>
@@ -217,7 +195,7 @@ export function AdminDashboard({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
-            <Link href="/meals" prefetch={true}>
+            <Link href={`/meals?date=${summary.today_date}#entry`} prefetch={true}>
               <Button size="sm" className="gap-2 shadow-xs text-xs sm:text-sm h-9">
                 <PlusCircle className="h-4 w-4" />
                 <span>Record Meal</span>
@@ -435,7 +413,7 @@ export function AdminDashboard({
                 {todayMeals.reduce((acc, m) => acc + m.quantity, 0)} meals recorded)
               </p>
             </div>
-            <Link href={`/meals?date=${summary.today_date}`} prefetch={true}>
+            <Link href={`/meals?date=${summary.today_date}#entry`} prefetch={true}>
               <Button variant="ghost" size="sm" className="h-8 text-xs gap-1">
                 <span>{todayMeals.length === 0 ? "Record Today" : "Edit Today"}</span>
                 <ArrowRight className="h-3 w-3" />
@@ -451,7 +429,7 @@ export function AdminDashboard({
                 <p className="text-xs text-muted-foreground">
                   আজকের ({formatDate(summary.today_date)}) মিল এন্ট্রি এখনও দেওয়া হয়নি।
                 </p>
-                <Link href={`/meals?date=${summary.today_date}`} prefetch={true}>
+                <Link href={`/meals?date=${summary.today_date}#entry`} prefetch={true}>
                   <Button variant="outline" size="sm" className="h-8 text-xs">
                     Record Today&apos;s Meals
                   </Button>

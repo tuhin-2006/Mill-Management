@@ -2,27 +2,26 @@
 
 import * as React from "react";
 import {
-  AlertCircle,
-  CalendarDays,
-  Check,
+  ArrowRight,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Clock,
 } from "lucide-react";
 import { MealEntryCoverage } from "@/types";
 import {
+  formatBDT,
   formatDate,
+  formatDaysAgoLabel,
+  formatShortDate,
   getMonthCalendarGrid,
   getMonthTitle,
-  isFridayDate,
   shiftYearMonth,
 } from "@/lib/date";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
-const WEEKDAY_HEADERS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+const WEEKDAY_HEADERS = ["S", "M", "T", "W", "T", "F", "S"] as const;
 
 export interface MealEntryCalendarProps {
   coverage: MealEntryCoverage;
@@ -30,11 +29,12 @@ export interface MealEntryCalendarProps {
   viewedMonth: string; // YYYY-MM
   onMonthChange: (nextMonth: string) => void;
   onSelectDate: (date: string) => void;
+  className?: string;
 }
 
 /**
- * Interactive monthly meal attendance calendar showing entered days, zero-meal off-days,
- * skipped/missing past days, and today's pending status at a glance.
+ * Minimalist, high-clarity monthly attendance calendar with a subtle progress bar
+ * and a compact one-click queue of missed dates directly below.
  */
 export function MealEntryCalendar({
   coverage,
@@ -42,7 +42,10 @@ export function MealEntryCalendar({
   viewedMonth,
   onMonthChange,
   onSelectDate,
+  className,
 }: MealEntryCalendarProps) {
+  const [showAllMissed, setShowAllMissed] = React.useState(false);
+
   const { leadingBlanks, dates } = React.useMemo(
     () => getMonthCalendarGrid(viewedMonth),
     [viewedMonth]
@@ -50,273 +53,311 @@ export function MealEntryCalendar({
 
   const monthStats = React.useMemo(() => {
     let enteredCount = 0;
-    let offDayCount = 0;
+    let trackedInMonth = 0;
     const skippedInMonth: string[] = [];
 
     for (const dateStr of dates) {
       const entry = coverage.entered_dates[dateStr];
+      const isPast = dateStr < coverage.today_date;
+      const isTrackedPast =
+        isPast &&
+        coverage.first_meal_date !== null &&
+        dateStr >= coverage.first_meal_date;
+
+      if (isTrackedPast) {
+        trackedInMonth += 1;
+      }
+
       if (entry) {
         enteredCount += 1;
-        if (entry.total_meals === 0) {
-          offDayCount += 1;
-        }
-      } else if (
-        dateStr < coverage.today_date &&
-        coverage.first_meal_date !== null &&
-        dateStr >= coverage.first_meal_date
-      ) {
+      } else if (isTrackedPast) {
         skippedInMonth.push(dateStr);
       }
     }
 
-    // Most recent skipped date first inside this month
     skippedInMonth.sort((a, b) => b.localeCompare(a));
+    const enteredPastInMonth = Math.max(0, trackedInMonth - skippedInMonth.length);
+    const completionPct =
+      trackedInMonth > 0 ? Math.round((enteredPastInMonth / trackedInMonth) * 100) : 100;
 
-    return { enteredCount, offDayCount, skippedInMonth };
+    return {
+      enteredCount,
+      trackedInMonth,
+      enteredPastInMonth,
+      skippedInMonth,
+      completionPct,
+    };
   }, [dates, coverage]);
 
   const todayMonth = coverage.today_date.slice(0, 7);
   const isViewingTodayMonth = viewedMonth === todayMonth;
 
+  const queueItems = showAllMissed
+    ? coverage.skipped_dates
+    : coverage.skipped_dates.slice(0, 5);
+  const hiddenQueueCount = Math.max(0, coverage.skipped_dates.length - queueItems.length);
+
   return (
-    <Card className="border-border/80 shadow-xs">
-      <CardHeader className="pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border/60">
-        <div className="space-y-1">
-          <CardTitle className="text-sm sm:text-base font-bold flex items-center gap-2">
-            <CalendarDays className="h-4 w-4 text-primary" />
-            <span>Meal Entry Status Calendar (মাসিক এন্ট্রি স্ট্যাটাস)</span>
-          </CardTitle>
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-            <Badge variant="success" className="text-[10px] px-2 py-0 font-semibold">
-              {monthStats.enteredCount} Entered
-              {monthStats.offDayCount > 0 ? ` (${monthStats.offDayCount} Off)` : ""}
-            </Badge>
-
-            {monthStats.skippedInMonth.length > 0 ? (
-              <button
-                type="button"
-                onClick={() => onSelectDate(monthStats.skippedInMonth[0])}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/35 hover:bg-rose-500/25 transition-colors cursor-pointer"
-                title={`Jump to most recent skipped date (${formatDate(monthStats.skippedInMonth[0])})`}
-              >
-                <AlertCircle className="h-3 w-3" />
-                <span>{monthStats.skippedInMonth.length} Skipped (Click to enter)</span>
-              </button>
-            ) : coverage.first_meal_date ? (
-              <Badge variant="outline" className="text-[10px] px-2 py-0 text-emerald-700 dark:text-emerald-300 border-emerald-500/30">
-                0 Skipped in {getMonthTitle(viewedMonth).split(" ")[0]}
-              </Badge>
-            ) : null}
-
-            {isViewingTodayMonth && !coverage.is_today_entered && (
-              <button
-                type="button"
-                onClick={() => onSelectDate(coverage.today_date)}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/35 hover:bg-amber-500/25 transition-colors cursor-pointer"
-              >
-                <Clock className="h-3 w-3" />
-                <span>Today Pending</span>
-              </button>
-            )}
+    <Card className={cn("border-border/80 shadow-2xs overflow-hidden", className)}>
+      <CardContent className="p-4 space-y-4">
+        {/* Month Header */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h3 className="text-sm font-bold text-foreground truncate">
+              {getMonthTitle(viewedMonth)}
+            </h3>
+            <p className="text-[11px] text-muted-foreground tabular-nums">
+              {monthStats.trackedInMonth > 0
+                ? `${monthStats.enteredPastInMonth}/${monthStats.trackedInMonth} past days • ${monthStats.completionPct}%`
+                : `${monthStats.enteredCount} day${monthStats.enteredCount === 1 ? "" : "s"} recorded`}
+            </p>
           </div>
-        </div>
 
-        {/* Month Navigation Controls */}
-        <div className="flex items-center gap-1.5 self-start sm:self-center">
-          {(!isViewingTodayMonth || selectedDate !== coverage.today_date) && (
+          <div className="flex items-center gap-1 shrink-0">
+            {!isViewingTodayMonth && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  onMonthChange(todayMonth);
+                  onSelectDate(coverage.today_date);
+                }}
+                className="h-7 px-2 text-[11px] text-primary"
+              >
+                Today
+              </Button>
+            )}
             <Button
               type="button"
               variant="outline"
-              size="sm"
-              onClick={() => {
-                onMonthChange(todayMonth);
-                onSelectDate(coverage.today_date);
-              }}
-              className="h-8 text-xs px-2.5 mr-1"
+              size="icon"
+              onClick={() => onMonthChange(shiftYearMonth(viewedMonth, -1))}
+              aria-label="Previous month"
+              className="h-7 w-7"
             >
-              Today
+              <ChevronLeft className="h-3.5 w-3.5" />
             </Button>
-          )}
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            onClick={() => onMonthChange(shiftYearMonth(viewedMonth, -1))}
-            aria-label="Previous month"
-            className="h-8 w-8"
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </Button>
-          <span className="min-w-[120px] text-center text-xs sm:text-sm font-bold text-foreground px-1">
-            {getMonthTitle(viewedMonth)}
-          </span>
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            onClick={() => onMonthChange(shiftYearMonth(viewedMonth, 1))}
-            aria-label="Next month"
-            className="h-8 w-8"
-          >
-            <ChevronRight className="h-4 w-4" />
-          </Button>
-        </div>
-      </CardHeader>
-
-      <CardContent className="p-3 sm:p-5 space-y-3">
-        {/* Weekday Header Row */}
-        <div className="grid grid-cols-7 gap-1 sm:gap-1.5 text-center">
-          {WEEKDAY_HEADERS.map((wd) => (
-            <div
-              key={wd}
-              className={cn(
-                "py-1 text-[10px] sm:text-xs font-bold uppercase tracking-wider",
-                wd === "Fri"
-                  ? "text-amber-600 dark:text-amber-400"
-                  : "text-muted-foreground"
-              )}
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              onClick={() => onMonthChange(shiftYearMonth(viewedMonth, 1))}
+              aria-label="Next month"
+              className="h-7 w-7"
             >
-              {wd}
-            </div>
-          ))}
+              <ChevronRight className="h-3.5 w-3.5" />
+            </Button>
+          </div>
         </div>
 
-        {/* Calendar Days Grid */}
-        <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
-          {Array.from({ length: leadingBlanks }).map((_, idx) => (
-            <div key={`blank-${idx}`} className="h-12 sm:h-14 rounded-lg bg-muted/15" />
-          ))}
+        {/* Clean Coverage Progress Bar */}
+        {monthStats.trackedInMonth > 0 && (
+          <div className="h-1.5 w-full rounded-full bg-rose-500/20 overflow-hidden">
+            <div
+              className={cn(
+                "h-full rounded-full transition-all duration-300",
+                monthStats.skippedInMonth.length === 0
+                  ? "bg-emerald-500"
+                  : "bg-emerald-500/85"
+              )}
+              style={{ width: `${monthStats.completionPct}%` }}
+            />
+          </div>
+        )}
 
-          {dates.map((dateStr) => {
-            const dayNum = Number(dateStr.slice(8, 10));
-            const entry = coverage.entered_dates[dateStr];
-            const isSelected = dateStr === selectedDate;
-            const isToday = dateStr === coverage.today_date;
-            const isFuture = dateStr > coverage.today_date;
-            const isPast = dateStr < coverage.today_date;
-            const isFriday = isFridayDate(dateStr);
-
-            const isSkipped =
-              isPast &&
-              !entry &&
-              coverage.first_meal_date !== null &&
-              dateStr >= coverage.first_meal_date;
-            const isOffDay = Boolean(entry && entry.total_meals === 0);
-            const isEnteredPositive = Boolean(entry && entry.total_meals > 0);
-            const isTodayPending = isToday && !entry;
-
-            const statusLabel = isEnteredPositive
-              ? `${entry.total_meals} meals recorded`
-              : isOffDay
-              ? "Off day (0 meals saved)"
-              : isSkipped
-              ? "Skipped! No meal entry"
-              : isTodayPending
-              ? "Today's entry pending"
-              : isFuture
-              ? "Upcoming date"
-              : "Before first recorded meal";
-
-            return (
-              <button
-                key={dateStr}
-                type="button"
-                onClick={() => onSelectDate(dateStr)}
-                title={`${formatDate(dateStr)} — ${statusLabel}`}
-                aria-label={`${formatDate(dateStr)}: ${statusLabel}`}
+        {/* Weekday Headers */}
+        <div className="space-y-1">
+          <div className="grid grid-cols-7 gap-1 text-center">
+            {WEEKDAY_HEADERS.map((wd, idx) => (
+              <div
+                key={`${wd}-${idx}`}
                 className={cn(
-                  "relative h-12 sm:h-14 rounded-lg border p-1 sm:p-1.5 flex flex-col justify-between text-left transition-all cursor-pointer select-none",
-                  isSkipped &&
-                    "border-dashed border-rose-500/60 bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-300",
-                  isTodayPending &&
-                    "border-amber-500/60 bg-amber-500/12 hover:bg-amber-500/20 text-amber-800 dark:text-amber-300",
-                  isEnteredPositive &&
-                    "border-emerald-500/35 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-900 dark:text-emerald-200",
-                  isOffDay &&
-                    "border-emerald-500/25 bg-muted/70 hover:bg-muted text-foreground/85",
-                  !entry &&
-                    !isSkipped &&
-                    !isTodayPending &&
-                    (isFuture
-                      ? "border-border/40 bg-muted/20 text-muted-foreground/50 hover:bg-muted/40"
-                      : "border-border/60 bg-card hover:bg-muted/50 text-muted-foreground"),
-                  isSelected &&
-                    "ring-2 ring-primary ring-offset-1 ring-offset-card border-primary z-10 shadow-xs"
+                  "py-1 text-[10px] font-semibold uppercase tracking-wider",
+                  idx === 5 ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground"
                 )}
               >
-                <div className="flex items-center justify-between w-full leading-none">
+                {wd}
+              </div>
+            ))}
+          </div>
+
+          {/* Minimalist Date Grid */}
+          <div className="grid grid-cols-7 gap-1">
+            {Array.from({ length: leadingBlanks }).map((_, idx) => (
+              <div key={`blank-${idx}`} className="h-9" />
+            ))}
+
+            {dates.map((dateStr) => {
+              const dayNum = Number(dateStr.slice(8, 10));
+              const entry = coverage.entered_dates[dateStr];
+              const isSelected = dateStr === selectedDate;
+              const isToday = dateStr === coverage.today_date;
+              const isFuture = dateStr > coverage.today_date;
+              const isPast = dateStr < coverage.today_date;
+              const isSkipped =
+                isPast &&
+                !entry &&
+                coverage.first_meal_date !== null &&
+                dateStr >= coverage.first_meal_date;
+              const isOffDay = Boolean(entry && entry.total_meals === 0);
+              const isEnteredPositive = Boolean(entry && entry.total_meals > 0);
+              const isTodayPending = isToday && !entry;
+
+              const tooltip = isEnteredPositive
+                ? `${formatDate(dateStr)} — ${entry.total_meals} meals (${formatBDT(entry.total_cost)})`
+                : isOffDay
+                ? `${formatDate(dateStr)} — Off Day (0 meals saved)`
+                : isSkipped
+                ? `${formatDate(dateStr)} — Missed! Click to enter meals`
+                : isTodayPending
+                ? `${formatDate(dateStr)} — Today pending`
+                : isFuture
+                ? `${formatDate(dateStr)} — Upcoming`
+                : `${formatDate(dateStr)} — No entry`;
+
+              return (
+                <button
+                  key={dateStr}
+                  type="button"
+                  onClick={() => onSelectDate(dateStr)}
+                  title={tooltip}
+                  aria-label={tooltip}
+                  className={cn(
+                    "relative h-9 w-full rounded-lg flex flex-col items-center justify-center gap-0.5 text-xs tabular-nums transition-all cursor-pointer select-none",
+                    isSelected
+                      ? "bg-primary text-primary-foreground font-bold shadow-xs"
+                      : isSkipped
+                      ? "bg-rose-500/12 text-rose-700 dark:text-rose-300 font-semibold hover:bg-rose-500/22"
+                      : isTodayPending
+                      ? "bg-amber-500/12 text-amber-800 dark:text-amber-300 font-semibold border border-amber-500/45 hover:bg-amber-500/22"
+                      : isEnteredPositive
+                      ? "text-foreground font-medium hover:bg-emerald-500/12"
+                      : isOffDay
+                      ? "text-muted-foreground font-medium hover:bg-muted"
+                      : isFuture
+                      ? "text-muted-foreground/45 hover:bg-muted/40"
+                      : "text-muted-foreground/80 hover:bg-muted/60",
+                    isToday && !isSelected && !isTodayPending && "ring-1 ring-primary/50"
+                  )}
+                >
+                  <span className="leading-none">{dayNum}</span>
                   <span
                     className={cn(
-                      "text-xs sm:text-sm font-bold",
-                      isToday && "underline decoration-primary decoration-2 underline-offset-2"
+                      "h-1 w-1 rounded-full transition-colors",
+                      isSelected
+                        ? "bg-primary-foreground/90"
+                        : isSkipped
+                        ? "bg-rose-500"
+                        : isTodayPending
+                        ? "bg-amber-500"
+                        : isEnteredPositive
+                        ? "bg-emerald-500"
+                        : isOffDay
+                        ? "bg-emerald-500/40 ring-1 ring-emerald-500/60"
+                        : "bg-transparent"
                     )}
-                  >
-                    {dayNum}
-                  </span>
-
-                  {entry ? (
-                    <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  ) : isSkipped ? (
-                    <AlertCircle className="h-3 w-3 text-rose-600 dark:text-rose-400 shrink-0" />
-                  ) : isTodayPending ? (
-                    <span className="h-2 w-2 rounded-full bg-amber-500 animate-pulse shrink-0" />
-                  ) : isFriday ? (
-                    <span className="text-[9px] font-semibold text-amber-600/80 dark:text-amber-400/80">
-                      F
-                    </span>
-                  ) : null}
-                </div>
-
-                <div className="w-full flex items-center justify-between leading-none">
-                  {isEnteredPositive ? (
-                    <span className="text-[10px] font-semibold truncate">
-                      {entry.total_meals}m
-                    </span>
-                  ) : isOffDay ? (
-                    <span className="text-[9px] sm:text-[10px] font-medium text-muted-foreground truncate">
-                      Off (0)
-                    </span>
-                  ) : isSkipped ? (
-                    <span className="text-[9px] sm:text-[10px] font-bold truncate">
-                      Skip!
-                    </span>
-                  ) : isTodayPending ? (
-                    <span className="text-[9px] sm:text-[10px] font-bold truncate">
-                      Due
-                    </span>
-                  ) : isToday ? (
-                    <span className="text-[9px] font-medium truncate">Today</span>
-                  ) : (
-                    <span className="text-[9px] opacity-0">-</span>
-                  )}
-                </div>
-              </button>
-            );
-          })}
+                  />
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        {/* Legend */}
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-2 border-t border-border/60 text-[11px] text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-xs bg-emerald-500/25 border border-emerald-500/60" />
-            <span>Entered (&gt;0)</span>
+        {/* Clean Minimal Legend */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-border/60 text-[10px] text-muted-foreground">
+          <span className="inline-flex items-center gap-1">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+            Entered
           </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-xs bg-muted border border-emerald-500/40" />
-            <span>Off Day (0)</span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500/40 ring-1 ring-emerald-500/60" />
+            Off (0)
           </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-xs bg-rose-500/20 border border-dashed border-rose-500/80" />
-            <span className="font-semibold text-rose-600 dark:text-rose-400">Skipped / Missing</span>
+          <span className="inline-flex items-center gap-1 font-medium text-rose-600 dark:text-rose-400">
+            <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
+            Missed
           </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-xs bg-amber-500/20 border border-amber-500/70" />
-            <span>Today Pending</span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+            Pending
           </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-xs border-2 border-primary" />
-            <span>Selected Date</span>
-          </span>
+        </div>
+
+        {/* Compact One-Click Missed Dates Queue */}
+        <div className="pt-3 border-t border-border/60 space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+              Missed Queue
+            </span>
+            {coverage.skipped_dates.length === 0 ? (
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                <CheckCircle2 className="h-3 w-3" />
+                All caught up
+              </span>
+            ) : (
+              <span className="text-[11px] font-bold text-rose-600 dark:text-rose-400 tabular-nums">
+                {coverage.skipped_dates.length} remaining
+              </span>
+            )}
+          </div>
+
+          {queueItems.length > 0 && (
+            <div className="space-y-1 max-h-52 overflow-y-auto pr-0.5">
+              {queueItems.map((item) => {
+                const isSelected = selectedDate === item.meal_date;
+                const age = formatDaysAgoLabel(item.days_ago);
+                return (
+                  <button
+                    key={item.meal_date}
+                    type="button"
+                    onClick={() => onSelectDate(item.meal_date)}
+                    className={cn(
+                      "w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-xs transition-all cursor-pointer border",
+                      isSelected
+                        ? "bg-primary/10 border-primary/40 text-primary font-semibold"
+                        : "bg-muted/30 border-transparent hover:bg-muted/70 hover:border-border text-foreground"
+                    )}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={cn(
+                          "h-1.5 w-1.5 rounded-full shrink-0",
+                          isSelected ? "bg-primary" : "bg-rose-500"
+                        )}
+                      />
+                      <span className="font-semibold truncate">
+                        {formatShortDate(item.meal_date)}
+                      </span>
+                      <span className="text-[11px] text-muted-foreground truncate">
+                        {item.day_name.slice(0, 3)} • {age.en}
+                      </span>
+                    </div>
+                    <ArrowRight
+                      className={cn(
+                        "h-3.5 w-3.5 shrink-0 transition-transform",
+                        isSelected
+                          ? "text-primary"
+                          : "text-muted-foreground/70 group-hover:translate-x-0.5"
+                      )}
+                    />
+                  </button>
+                );
+              })}
+
+              {coverage.skipped_dates.length > 5 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllMissed((prev) => !prev)}
+                  className="w-full py-1 text-[11px] font-medium text-muted-foreground hover:text-foreground cursor-pointer text-center"
+                >
+                  {showAllMissed
+                    ? "Show fewer"
+                    : `Show all +${hiddenQueueCount} missed days`}
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </CardContent>
     </Card>

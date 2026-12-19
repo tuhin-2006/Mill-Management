@@ -19,8 +19,8 @@ import {
   Edit2,
   CalendarDays,
   ArrowRight,
-  ChevronDown,
-  ChevronUp,
+  ChevronLeft,
+  ChevronRight,
   Clock,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -37,11 +37,13 @@ import {
 import { useRealtimeSync } from "@/hooks/use-realtime-sync";
 import { useRealtime } from "@/lib/realtime/realtime-provider";
 import {
+  addDaysToDateString,
   getTodayInDhaka,
   getWeekdayName,
   isFridayDate,
   isValidDateString,
   formatDate,
+  formatShortDate,
   formatFullDate,
   formatBDT,
 } from "@/lib/date";
@@ -145,7 +147,8 @@ function DailyMealEntryContent() {
     manualMonth && manualMonth.forDate === selectedDate
       ? manualMonth.month
       : selectedDate.slice(0, 7);
-  const [isCalendarOpen, setIsCalendarOpen] = React.useState(true);
+  const [isDesktopCalendarOpen, setIsDesktopCalendarOpen] = React.useState(true);
+  const [isMobileCalendarOpen, setIsMobileCalendarOpen] = React.useState(false);
 
   const [members, setMembers] = React.useState<Member[]>(() => {
     return getCachedItem<Member[]>("members") || [];
@@ -309,10 +312,34 @@ function DailyMealEntryContent() {
     }
   });
 
-  // Date Change with unsaved changes guard and instant URL sync
-  const handleDateChange = (newDate: string) => {
+  // Scroll smoothly straight to the meal entry card
+  const scrollToEntry = React.useCallback(() => {
+    window.requestAnimationFrame(() => {
+      document.getElementById("entry")?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    });
+  }, []);
+
+  // Auto-scroll straight to entry when arriving via deep link (#entry or ?date=...)
+  React.useEffect(() => {
+    if (window.location.hash === "#entry" || Boolean(dateParam)) {
+      const timer = window.setTimeout(() => {
+        scrollToEntry();
+      }, 120);
+      return () => window.clearTimeout(timer);
+    }
+  }, [dateParam, scrollToEntry]);
+
+  // Date Change with unsaved changes guard, instant URL sync, and direct focus on entry
+  const handleDateChange = (newDate: string, options?: { scroll?: boolean; closeMobileCal?: boolean }) => {
     if (!isValidDateString(newDate)) return;
-    if (newDate === selectedDate) return;
+    if (newDate === selectedDate) {
+      if (options?.closeMobileCal) setIsMobileCalendarOpen(false);
+      if (options?.scroll) scrollToEntry();
+      return;
+    }
     if (isDirty) {
       if (
         !confirm(
@@ -324,8 +351,14 @@ function DailyMealEntryContent() {
     }
     setIsEditingExisting(false);
     setManualMonth(null);
+    if (options?.closeMobileCal) {
+      setIsMobileCalendarOpen(false);
+    }
     const nextUrl = newDate === today ? "/meals" : `/meals?date=${newDate}`;
     window.history.replaceState(null, "", nextUrl);
+    if (options?.scroll) {
+      scrollToEntry();
+    }
   };
 
   const handleCancelEdit = () => {
@@ -500,10 +533,10 @@ function DailyMealEntryContent() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <PageHeader
         title="Daily Meal Entry"
-        description="Manual meal tracking for lunch and dinner sessions with automatic skipped-day detection."
+        description="Track lunch and dinner attendance with instant missed-day jumping."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {!isToday && (
@@ -511,182 +544,217 @@ function DailyMealEntryContent() {
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => handleDateChange(today)}
-                className="h-9 text-xs gap-1.5"
+                onClick={() => handleDateChange(today, { scroll: true })}
+                className="h-8.5 text-xs gap-1.5"
               >
                 <Clock className="h-3.5 w-3.5 text-primary" />
-                <span>Jump to Today</span>
+                <span>Today</span>
               </Button>
             )}
+            {/* Mobile Calendar Toggle (default collapsed so entry form stays above the fold) */}
             <Button
               type="button"
-              variant="outline"
+              variant={isMobileCalendarOpen ? "secondary" : "outline"}
               size="sm"
-              onClick={() => setIsCalendarOpen((prev) => !prev)}
-              className="h-9 text-xs gap-1.5"
+              onClick={() => setIsMobileCalendarOpen((prev) => !prev)}
+              className="lg:hidden h-8.5 text-xs gap-1.5"
             >
-              <CalendarDays className="h-4 w-4 text-primary" />
-              <span>{isCalendarOpen ? "Hide Calendar" : "Show Calendar"}</span>
-              {isCalendarOpen ? (
-                <ChevronUp className="h-3.5 w-3.5" />
-              ) : (
-                <ChevronDown className="h-3.5 w-3.5" />
+              <CalendarDays className="h-3.5 w-3.5 text-primary" />
+              <span>{isMobileCalendarOpen ? "Close Calendar" : "Calendar"}</span>
+              {coverage && coverage.skipped_dates.length > 0 && (
+                <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-600 dark:text-rose-400">
+                  {coverage.skipped_dates.length}
+                </span>
+              )}
+            </Button>
+            {/* Desktop Side Panel Toggle */}
+            <Button
+              type="button"
+              variant={isDesktopCalendarOpen ? "secondary" : "outline"}
+              size="sm"
+              onClick={() => setIsDesktopCalendarOpen((prev) => !prev)}
+              className="hidden lg:inline-flex h-8.5 text-xs gap-1.5"
+            >
+              <CalendarDays className="h-3.5 w-3.5 text-primary" />
+              <span>{isDesktopCalendarOpen ? "Hide Calendar" : "Show Calendar"}</span>
+              {!isDesktopCalendarOpen && coverage && coverage.skipped_dates.length > 0 && (
+                <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-600 dark:text-rose-400">
+                  {coverage.skipped_dates.length}
+                </span>
               )}
             </Button>
           </div>
         }
       />
 
-      {/* Dynamic Skipped Meal Entries Alert Banner */}
-      {coverage && coverage.skipped_dates.length > 0 && (
-        <SkippedMealsBanner
-          skippedDates={coverage.skipped_dates}
-          isTodayEntered={coverage.is_today_entered}
-          todayDate={coverage.today_date}
-          selectedDate={selectedDate}
-          totalTrackedDays={coverage.total_tracked_days}
-          totalEnteredPastDays={coverage.total_entered_past_days}
-          onSelectDate={handleDateChange}
-          showTodayPending={true}
-        />
-      )}
-
-      {/* Interactive Monthly Attendance Status Calendar */}
-      {isCalendarOpen && coverage && (
-        <MealEntryCalendar
-          coverage={coverage}
-          selectedDate={selectedDate}
-          viewedMonth={calendarMonth}
-          onMonthChange={(nextMonth) =>
-            setManualMonth({ month: nextMonth, forDate: selectedDate })
+      {/* Action-First Responsive Workspace (Left: Entry Form • Right: Sticky Calendar) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* Primary Column: Unified Toolbar + Attendance Form + Summary */}
+        <div
+          className={
+            isDesktopCalendarOpen ? "lg:col-span-8 space-y-4 min-w-0" : "lg:col-span-12 space-y-4 min-w-0"
           }
-          onSelectDate={handleDateChange}
-        />
-      )}
+        >
+          {/* Unified Date Control & Compact Missed Pills Toolbar */}
+          <Card className="border-border/80 shadow-2xs">
+            <CardContent className="p-3.5 sm:p-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                {/* Date Stepper (< [Date] >) + Weekday Meta */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex items-center rounded-lg border border-border bg-card p-0.5 shadow-2xs">
+                    <button
+                      type="button"
+                      onClick={() => handleDateChange(addDaysToDateString(selectedDate, -1))}
+                      aria-label="Previous day"
+                      title="Previous day"
+                      className="h-8 w-8 flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                    </button>
+                    <input
+                      id="meal-date-picker"
+                      type="date"
+                      value={selectedDate}
+                      onChange={(e) => handleDateChange(e.target.value)}
+                      className="h-8 px-2 bg-transparent text-foreground text-xs sm:text-sm font-semibold focus:outline-none cursor-pointer"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleDateChange(addDaysToDateString(selectedDate, 1))}
+                      aria-label="Next day"
+                      title="Next day"
+                      className="h-8 w-8 flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
+                  </div>
 
-      {/* Date & Schedule Selector Bar */}
-      <Card>
-        <CardContent className="p-4 sm:p-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 sm:gap-4">
-            <div className="space-y-1.5">
-              <label htmlFor="meal-date-picker" className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block">
-                Select Meal Date
-              </label>
-              <div className="flex flex-wrap items-center gap-2.5">
-                <div className="relative w-full sm:w-auto">
-                  <input
-                    id="meal-date-picker"
-                    type="date"
-                    value={selectedDate}
-                    onChange={(e) => handleDateChange(e.target.value)}
-                    className="h-10 px-3 w-full sm:w-auto rounded-lg border border-border bg-card text-foreground text-sm font-medium focus:outline-none focus:ring-2 focus:ring-ring cursor-pointer"
-                  />
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <Badge variant={isFriday ? "secondary" : "outline"} className="text-[11px] font-semibold">
+                      {weekday}
+                    </Badge>
+                    {isToday && (
+                      <Badge variant="outline" className="border-primary/35 bg-primary/5 text-primary text-[11px]">
+                        Today
+                      </Badge>
+                    )}
+                    {isFriday && (
+                      <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium inline-flex items-center gap-1">
+                        <Info className="h-3 w-3 shrink-0" />
+                        <span>Lunch only</span>
+                      </span>
+                    )}
+                  </div>
                 </div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <Badge variant={isFriday ? "secondary" : "default"}>
-                    {weekday}
-                  </Badge>
-                  {isToday && (
-                    <Badge variant="outline" className="border-primary/30 text-primary text-[11px]">
-                      Today
+
+                {/* Live Entry Status Pill */}
+                <div className="flex items-center gap-2 self-start sm:self-center">
+                  {isEntryCompleted ? (
+                    <Badge
+                      variant="success"
+                      className="border border-emerald-500/30 text-[11px] px-2.5 py-1 gap-1 font-semibold"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                      <span>Entered</span>
+                    </Badge>
+                  ) : hasExistingRecord && isEditingExisting ? (
+                    <Badge variant="outline" className="border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-[11px] px-2.5 py-1">
+                      {isDirty ? "Unsaved changes" : "Editing"}
+                    </Badge>
+                  ) : isSelectedDateSkipped ? (
+                    <Badge variant="destructive" className="text-[11px] px-2.5 py-1 gap-1 font-semibold">
+                      <AlertTriangle className="h-3 w-3" />
+                      <span>Missed Entry</span>
+                    </Badge>
+                  ) : (
+                    <Badge variant="outline" className="text-muted-foreground text-[11px] px-2.5 py-1">
+                      {isToday ? "Today Pending" : "New Entry"}
                     </Badge>
                   )}
-                  {isFriday && (
-                    <span className="text-xs text-amber-600 dark:text-amber-400 font-medium flex items-center gap-1">
-                      <Info className="h-3.5 w-3.5 shrink-0" />
-                      <span>Friday: Lunch Only</span>
-                    </span>
-                  )}
                 </div>
               </div>
-            </div>
 
-            {/* Entry Status Indicator */}
-            <div className="flex items-center gap-2 self-start sm:self-center">
-              {isEntryCompleted ? (
-                <Badge
-                  variant="success"
-                  className="border border-emerald-500/30 text-xs px-3 py-1 gap-1.5 font-bold"
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                  <span>
-                    {isToday ? "Today's Meal Entered Successfully" : "Meals Entered Successfully"}
-                  </span>
-                </Badge>
-              ) : hasExistingRecord && isEditingExisting ? (
-                <Badge variant="outline" className="border-amber-500/30 text-amber-700 dark:text-amber-400 text-xs px-2.5 py-1">
-                  {isDirty ? "Editing Saved Record (Unsaved)" : "Updating Saved Record"}
-                </Badge>
-              ) : isSelectedDateSkipped ? (
-                <Badge variant="destructive" className="text-xs px-3 py-1 gap-1.5 font-bold">
-                  <AlertTriangle className="h-3.5 w-3.5" />
-                  <span>Skipped Date — Entry Missing!</span>
-                </Badge>
-              ) : (
-                <Badge variant="outline" className="text-muted-foreground text-xs px-2.5 py-1">
-                  {isToday ? "Today's New Entry" : "New Entry"}
-                </Badge>
+              {/* Integrated Ultra-Compact Missed Date Quick-Jump Pills */}
+              {coverage && (coverage.skipped_dates.length > 0 || !coverage.is_today_entered) && (
+                <SkippedMealsBanner
+                  variant="strip"
+                  skippedDates={coverage.skipped_dates}
+                  isTodayEntered={coverage.is_today_entered}
+                  todayDate={coverage.today_date}
+                  selectedDate={selectedDate}
+                  onSelectDate={(d) => handleDateChange(d, { scroll: true })}
+                  showTodayPending={coverage.skipped_dates.length > 0}
+                />
               )}
-            </div>
-          </div>
-        </CardContent>
-      </Card>
+            </CardContent>
+          </Card>
 
+          {/* Mobile Collapsible Calendar (opens right under toolbar when toggled) */}
+          {isMobileCalendarOpen && coverage && (
+            <div className="lg:hidden animate-in fade-in slide-in-from-top-1 duration-150">
+              <MealEntryCalendar
+                coverage={coverage}
+                selectedDate={selectedDate}
+                viewedMonth={calendarMonth}
+                onMonthChange={(nextMonth) =>
+                  setManualMonth({ month: nextMonth, forDate: selectedDate })
+                }
+                onSelectDate={(d) => handleDateChange(d, { scroll: true, closeMobileCal: true })}
+              />
+            </div>
+          )}
+
+          {/* Direct Jump Anchor for One-Click Navigation (#entry) */}
+          <div id="entry" className="scroll-mt-20 space-y-4">
       {/* Entered Successfully State (Hides Attendance Table until Update is clicked) */}
       {isEntryCompleted && (
-        <Card className="border-2 border-emerald-500/35 bg-emerald-500/5 dark:bg-emerald-950/15 shadow-xs animate-in fade-in slide-in-from-top-1">
-          <CardContent className="p-6 sm:p-8 text-center space-y-4">
-            <div className="mx-auto h-14 w-14 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
-              <CheckCircle2 className="h-7 w-7" />
-            </div>
-            <div className="space-y-1.5 max-w-lg mx-auto">
-              <h3 className="text-lg sm:text-xl font-bold text-emerald-800 dark:text-emerald-300">
-                {isToday
-                  ? "Today's Meal Entered Successfully"
-                  : `Meals for ${formatDate(selectedDate)} Entered Successfully`}
-              </h3>
-              <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
-                {isToday
-                  ? "আজকের মিল এন্ট্রি সফলভাবে সম্পন্ন হয়েছে। কোনো পরিবর্তন করতে চাইলে নিচের \"Update Daily Meals\" বাটনে ক্লিক করুন।"
-                  : `${formatDate(selectedDate)} তারিখের মিল এন্ট্রি সফলভাবে সংরক্ষিত রয়েছে। পরিবর্তন করতে চাইলে নিচের "Update Daily Meals" বাটনে ক্লিক করুন।`}
-              </p>
-              {totalDailyMeals === 0 && (
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-muted/70 border border-border text-[11px] font-medium text-muted-foreground">
-                  <Info className="h-3.5 w-3.5 shrink-0" />
-                  <span>০ টি মিল — এই তারিখে কোনো মিল চলেনি হিসেবে সংরক্ষিত</span>
+        <Card className="border-border border-l-4 border-l-emerald-500 bg-card shadow-2xs animate-in fade-in slide-in-from-top-1">
+          <CardContent className="p-5 sm:p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-3.5 min-w-0">
+                <div className="h-11 w-11 rounded-xl bg-emerald-500/12 border border-emerald-500/25 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                  <CheckCircle2 className="h-5.5 w-5.5" />
                 </div>
-              )}
-            </div>
+                <div className="space-y-1 min-w-0">
+                  <h3 className="text-base sm:text-lg font-bold text-foreground">
+                    {isToday
+                      ? "Today's meals recorded"
+                      : `Meals saved for ${formatDate(selectedDate)}`}
+                  </h3>
+                  <p className="text-xs text-muted-foreground leading-relaxed">
+                    {totalDailyMeals === 0
+                      ? "Off Day — এই তারিখে কোনো মিল চলেনি হিসেবে সংরক্ষিত রয়েছে।"
+                      : `${totalDailyMeals} meal${totalDailyMeals === 1 ? "" : "s"} (${totalLunch} lunch, ${isFriday ? 0 : totalDinner} dinner) • ${formatBDT(totalDailyCost)}`}
+                  </p>
+                </div>
+              </div>
 
-            {nextSkippedDate ? (
-              <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-2.5">
+              {nextSkippedDate ? (
                 <Button
                   type="button"
                   variant="primary"
                   size="sm"
-                  onClick={() => handleDateChange(nextSkippedDate.meal_date)}
-                  className="gap-1.5 h-9 text-xs shadow-xs"
+                  onClick={() => handleDateChange(nextSkippedDate.meal_date, { scroll: true })}
+                  className="gap-1.5 h-9 text-xs shadow-2xs shrink-0 w-full sm:w-auto"
                 >
                   <span>
-                    Enter Next Skipped Date ({formatDate(nextSkippedDate.meal_date)} • {nextSkippedDate.day_name})
+                    Next Missed: {formatShortDate(nextSkippedDate.meal_date)} ({nextSkippedDate.day_name.slice(0, 3)})
                   </span>
                   <ArrowRight className="h-3.5 w-3.5" />
                 </Button>
-              </div>
-            ) : coverage && !coverage.is_today_entered && !isToday ? (
-              <div className="pt-2 flex justify-center">
+              ) : coverage && !coverage.is_today_entered && !isToday ? (
                 <Button
                   type="button"
                   variant="primary"
                   size="sm"
-                  onClick={() => handleDateChange(today)}
-                  className="gap-1.5 h-9 text-xs shadow-xs"
+                  onClick={() => handleDateChange(today, { scroll: true })}
+                  className="gap-1.5 h-9 text-xs shadow-2xs shrink-0 w-full sm:w-auto"
                 >
-                  <span>Record Today&apos;s Meals ({formatDate(today)})</span>
+                  <span>Enter Today ({formatShortDate(today)})</span>
                   <ArrowRight className="h-3.5 w-3.5" />
                 </Button>
-              </div>
-            ) : null}
+              ) : null}
+            </div>
           </CardContent>
         </Card>
       )}
@@ -1264,6 +1332,32 @@ function DailyMealEntryContent() {
           </div>
         </CardContent>
       </Card>
+          </div>
+        </div>
+
+        {/* Sticky Desktop Right Sidebar: Minimalist Monthly Calendar + Missed Queue */}
+        {isDesktopCalendarOpen && (
+          <aside className="hidden lg:block lg:col-span-4 lg:sticky lg:top-24 min-w-0">
+            {coverage ? (
+              <MealEntryCalendar
+                coverage={coverage}
+                selectedDate={selectedDate}
+                viewedMonth={calendarMonth}
+                onMonthChange={(nextMonth) =>
+                  setManualMonth({ month: nextMonth, forDate: selectedDate })
+                }
+                onSelectDate={(d) => handleDateChange(d, { scroll: true })}
+              />
+            ) : (
+              <Card className="border-border/80 shadow-2xs">
+                <CardContent className="p-4 text-center text-xs text-muted-foreground py-12">
+                  Loading calendar...
+                </CardContent>
+              </Card>
+            )}
+          </aside>
+        )}
+      </div>
 
       {/* Review & Confirmation Modal */}
       {isConfirmOpen && (
