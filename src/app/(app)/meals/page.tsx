@@ -416,13 +416,15 @@ function DailyMealEntryContent() {
     );
   };
 
-  // Helper to wipe local selections to 0
+  // Helper to wipe local selections to 0 for active members (preserves historical inactive entries)
   const executeReset = () => {
-    const resetMap: Record<string, { lunch: number; dinner: number }> = {};
-    for (const m of members) {
-      resetMap[m.id] = { lunch: 0, dinner: 0 };
-    }
-    setMealSelections(resetMap);
+    setMealSelections((prev) => {
+      const resetMap = { ...prev };
+      for (const m of activeMembers) {
+        resetMap[m.id] = { lunch: 0, dinner: 0 };
+      }
+      return resetMap;
+    });
   };
 
   // Effective meal price based on day (Friday lunch = friday_meal_price, other days = meal_price)
@@ -461,6 +463,10 @@ function DailyMealEntryContent() {
 
   // Open review confirmation modal
   const handleSave = () => {
+    if (activeMembers.length === 0) {
+      toast.warning("No active members found. Activate a member in the Members page first.");
+      return;
+    }
     setIsConfirmOpen(true);
   };
 
@@ -470,7 +476,7 @@ function DailyMealEntryContent() {
       setIsSaving(true);
       const supabase = createClient();
 
-      const payload = members.map((m) => ({
+      const payload = activeMembers.map((m) => ({
         member_id: m.id,
         lunch: mealSelections[m.id]?.lunch || 0,
         dinner: isFriday ? 0 : mealSelections[m.id]?.dinner || 0,
@@ -877,6 +883,10 @@ function DailyMealEntryContent() {
             <div className="py-12 text-center text-sm text-muted-foreground">
               No members found. Please run the SQL migration or add members in the Members page.
             </div>
+          ) : activeMembers.length === 0 ? (
+            <div className="py-12 text-center text-sm text-muted-foreground">
+              No active members found. Activate a member in the Members page to record daily meals.
+            </div>
           ) : (
             <>
               {/* Desktop / Tablet Table View */}
@@ -902,11 +912,10 @@ function DailyMealEntryContent() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {members.map((member, index) => {
+                    {activeMembers.map((member, index) => {
                       const current = mealSelections[member.id] || { lunch: 0, dinner: 0 };
                       const memberTotalMeals = current.lunch + (isFriday ? 0 : current.dinner);
                       const memberCost = memberTotalMeals * effectiveMealPrice;
-                      const isInactive = member.status === "inactive";
                       const isHovered = hoveredMemberId === member.id;
                       const hasMeals = memberTotalMeals > 0;
 
@@ -921,7 +930,7 @@ function DailyMealEntryContent() {
                               : hasMeals
                               ? "bg-primary/5 border-l-primary/60"
                               : "border-l-transparent hover:bg-muted/20"
-                          } ${isInactive ? "opacity-60 bg-muted/10" : ""}`}
+                          }`}
                         >
                           <td className="py-3 px-3 font-medium text-foreground">
                             <div className="flex items-center gap-2.5 min-w-0">
@@ -936,11 +945,6 @@ function DailyMealEntryContent() {
                                   <span className="font-semibold text-foreground text-sm truncate">
                                     {member.name}
                                   </span>
-                                  {isInactive && (
-                                    <Badge variant="secondary" className="text-[10px] shrink-0">
-                                      Inactive
-                                    </Badge>
-                                  )}
                                 </div>
                                 <span className="text-[11px] text-muted-foreground block truncate">
                                   {memberTotalMeals > 0
@@ -1053,11 +1057,10 @@ function DailyMealEntryContent() {
 
               {/* Mobile Phone Dedicated Card Layout */}
               <div className="md:hidden space-y-3">
-                {members.map((member, index) => {
+                {activeMembers.map((member, index) => {
                   const current = mealSelections[member.id] || { lunch: 0, dinner: 0 };
                   const memberTotalMeals = current.lunch + (isFriday ? 0 : current.dinner);
                   const memberCost = memberTotalMeals * effectiveMealPrice;
-                  const isInactive = member.status === "inactive";
                   const hasMeals = memberTotalMeals > 0;
 
                   return (
@@ -1067,7 +1070,7 @@ function DailyMealEntryContent() {
                         hasMeals
                           ? "border-primary/40 bg-primary/5"
                           : "border-border bg-card/60"
-                      } ${isInactive ? "opacity-60" : ""}`}
+                      }`}
                     >
                       {/* Member Header */}
                       <div className="flex items-center justify-between gap-2">
@@ -1080,11 +1083,6 @@ function DailyMealEntryContent() {
                               <span className="font-semibold text-foreground text-sm truncate">
                                 {member.name}
                               </span>
-                              {isInactive && (
-                                <Badge variant="secondary" className="text-[10px] shrink-0">
-                                  Inactive
-                                </Badge>
-                              )}
                             </div>
                             <span className="text-[11px] text-muted-foreground block truncate">
                               #{index + 1} • {memberTotalMeals} meal{memberTotalMeals !== 1 ? "s" : ""} selected
