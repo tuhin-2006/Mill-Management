@@ -425,6 +425,7 @@ function DailyMealEntryContent() {
 
   // Handle set meal quantity (supports 0, 1, 2+ guest meals)
   const handleSetQuantity = (memberId: string, session: "lunch" | "dinner", qty: number) => {
+    if (!canEditMeals) return;
     if (session === "dinner" && isFriday) {
       toast.warning("Friday Dinner is automatically disabled according to meal schedule.");
       return;
@@ -445,6 +446,7 @@ function DailyMealEntryContent() {
 
   // Quick batch actions
   const handleQuickSetAll = (session: "lunch" | "dinner" | "both") => {
+    if (!canEditMeals) return;
     setMealSelections((prev) => {
       const next = { ...prev };
       for (const m of activeMembers) {
@@ -661,6 +663,7 @@ function DailyMealEntryContent() {
 
   // Open review confirmation modal
   const handleSave = () => {
+    if (!canEditMeals) return;
     if (attendanceMembers.length === 0) {
       toast.warning("No active members found. Activate a member in the Members page first.");
       return;
@@ -670,6 +673,7 @@ function DailyMealEntryContent() {
 
   // Actually execute database upsert
   const handleExecuteSave = async () => {
+    if (!canEditMeals) return;
     try {
       setIsSaving(true);
       const supabase = createClient();
@@ -750,6 +754,7 @@ function DailyMealEntryContent() {
 
   // Delete daily meals (moves to 10-day Trash)
   const handleDelete = async () => {
+    if (!canEditMeals) return;
     if (!confirm(`Move all meal records for ${formatDate(selectedDate)} to Trash? (Backed up for 10 days)`)) {
       return;
     }
@@ -982,12 +987,16 @@ function DailyMealEntryContent() {
                 </div>
                 <div className="space-y-1 min-w-0">
                   <h3 className="text-base sm:text-lg font-bold text-foreground">
-                    {isToday
+                    {!hasExistingRecord
+                      ? `No meals recorded for ${formatDate(selectedDate)}`
+                      : isToday
                       ? "Today's meals recorded"
                       : `Meals saved for ${formatDate(selectedDate)}`}
                   </h3>
                   <p className="text-xs text-muted-foreground leading-relaxed">
-                    {totalDailyMeals === 0
+                    {!hasExistingRecord
+                      ? "এই তারিখে এখনো কোনো মিল এন্ট্রি করা হয়নি।"
+                      : totalDailyMeals === 0
                       ? "Off Day — এই তারিখে কোনো মিল চলেনি হিসেবে সংরক্ষিত রয়েছে।"
                       : `${totalDailyMeals} meal${totalDailyMeals === 1 ? "" : "s"} (${totalLunch} lunch, ${isFriday ? 0 : totalDinner} dinner) • ${formatBDT(totalDailyCost)}`}
                   </p>
@@ -1023,7 +1032,7 @@ function DailyMealEntryContent() {
                   )}
                 </Button>
 
-                {nextSkippedDate ? (
+                {canEditMeals && nextSkippedDate ? (
                   <Button
                     type="button"
                     variant="primary"
@@ -1036,7 +1045,7 @@ function DailyMealEntryContent() {
                     </span>
                     <ArrowRight className="h-3.5 w-3.5" />
                   </Button>
-                ) : coverage && !coverage.is_today_entered && !isToday ? (
+                ) : canEditMeals && coverage && !coverage.is_today_entered && !isToday ? (
                   <Button
                     type="button"
                     variant="primary"

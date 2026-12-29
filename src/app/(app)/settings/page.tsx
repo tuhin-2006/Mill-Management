@@ -162,22 +162,27 @@ export default function SettingsPage() {
         toast.error("Failed to load settings: " + (err instanceof Error ? err.message : ""));
       }
 
-      try {
-        const viewers = await getAdminViewerCredentials();
-        setViewerAccounts(viewers);
-      } catch (err) {
-        console.warn("Failed to load viewer credentials:", err);
-      } finally {
+      if (isAdmin) {
+        try {
+          const viewers = await getAdminViewerCredentials();
+          setViewerAccounts(viewers);
+        } catch (err) {
+          console.warn("Failed to load viewer credentials:", err);
+        } finally {
+          setIsLoadingViewers(false);
+        }
+      } else {
         setIsLoadingViewers(false);
       }
     }
 
     void loadData();
-  }, []);
+  }, [isAdmin]);
 
   // Save General Configuration & Email Schedule
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canEditSettings) return;
     const priceNum = parseFloat(mealPrice);
     const fridayPriceNum = parseFloat(fridayMealPrice);
     if (isNaN(priceNum) || priceNum < 0) {
@@ -214,6 +219,7 @@ export default function SettingsPage() {
   // 1. Save Group Ledger Viewer Report Email (আলাদা: যেখানে রিপোর্ট যাবে)
   const handleSaveViewerReportEmail = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canEditSettings) return;
     try {
       setIsSavingViewerReportEmail(true);
       const supabase = createClient();
@@ -444,6 +450,7 @@ export default function SettingsPage() {
           </CardHeader>
           <CardContent>
             <form onSubmit={handleSaveSettings} className="space-y-4">
+              <fieldset disabled={!canEditSettings} className="space-y-4 disabled:opacity-75">
               <div className="space-y-1.5">
                 <Label htmlFor="app-name">Application Name</Label>
                 <Input
@@ -610,6 +617,7 @@ export default function SettingsPage() {
                 </Button>
               </div>
               )}
+              </fieldset>
             </form>
           </CardContent>
         </Card>
@@ -629,6 +637,7 @@ export default function SettingsPage() {
           </CardHeader>
           <CardContent>
             <form onSubmit={handleSaveViewerReportEmail} className="space-y-4">
+              <fieldset disabled={!canEditSettings} className="space-y-4 disabled:opacity-75">
               <div className="space-y-1.5">
                 <Label htmlFor="viewer-report-email">Destination Email Address</Label>
                 <Input
@@ -666,6 +675,7 @@ export default function SettingsPage() {
                 </Button>
               </div>
               )}
+              </fieldset>
             </form>
           </CardContent>
         </Card>

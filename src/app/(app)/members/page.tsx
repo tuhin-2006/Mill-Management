@@ -388,6 +388,7 @@ export default function MembersPage() {
   // Add Member
   const handleAddMember = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canEditMembers) return;
     if (!newMemberName.trim()) {
       toast.error("Please enter a member name.");
       return;
@@ -404,7 +405,7 @@ export default function MembersPage() {
         await setMemberInitialBalance(supabase, created.id, initAmount);
       }
 
-      if (createAccountWithMember && newMemberPassword.trim().length >= 6) {
+      if (isAdmin && createAccountWithMember && newMemberPassword.trim().length >= 6) {
         const username =
           newMemberUsername.trim() ||
           newMemberEmail.trim() ||
@@ -446,6 +447,7 @@ export default function MembersPage() {
   // Edit Member Name & Email & Initial Balance
   const handleEditMember = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canEditMembers) return;
     if (!editMember || !editName.trim()) return;
 
     try {
@@ -473,6 +475,7 @@ export default function MembersPage() {
 
   // Toggle Active / Inactive
   const handleToggleStatus = async (member: Member) => {
+    if (!canEditMembers) return;
     const nextStatus = member.status === "active" ? "inactive" : "active";
     if (!confirm(`Change status of "${member.name}" to ${nextStatus}?`)) return;
 
@@ -488,6 +491,7 @@ export default function MembersPage() {
 
   // Move Member to Trash (10-day backup)
   const handleDeleteMember = async () => {
+    if (!canEditMembers) return;
     if (!memberToDelete) return;
     try {
       setIsDeleting(true);
@@ -884,7 +888,7 @@ export default function MembersPage() {
                             <span className="font-mono text-xs text-muted-foreground block truncate max-w-[180px]" title={member.email}>
                               {member.email}
                             </span>
-                          ) : (
+                          ) : canEditMembers ? (
                             <button
                               type="button"
                               onClick={() => {
@@ -893,10 +897,12 @@ export default function MembersPage() {
                                 setEditEmail("");
                                 setEditInitialBalance(String(summaries[member.id]?.initial_balance ?? 0));
                               }}
-                              className="text-[11px] text-blue-600 hover:underline flex items-center gap-1"
+                              className="text-[11px] text-blue-600 hover:underline flex items-center gap-1 cursor-pointer"
                             >
                               <span>+ Add Email</span>
                             </button>
+                          ) : (
+                            <span className="text-[11px] text-muted-foreground/70">No email</span>
                           )}
                         </td>
 
@@ -1687,7 +1693,8 @@ export default function MembersPage() {
                   />
                 </div>
 
-                {/* Instant Login Credentials Checkbox */}
+                {/* Instant Login Credentials Checkbox (Admin Only) */}
+                {isAdmin && (
                 <div className="p-3 rounded-xl border border-primary/20 bg-primary/5 space-y-3">
                   <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-foreground">
                     <input
@@ -1728,6 +1735,7 @@ export default function MembersPage() {
                     </div>
                   )}
                 </div>
+                )}
 
                 <div className="flex items-center justify-end gap-2 pt-2 border-t border-border">
                   <Button
