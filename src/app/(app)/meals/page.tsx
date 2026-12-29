@@ -21,6 +21,9 @@ import {
   ArrowRight,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
+  ChevronUp,
+  UtensilsCrossed,
   Clock,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -56,19 +59,27 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 
+type MemberMealSelection = { lunch: number; dinner: number };
+type SavedMealPriceMap = Record<string, { lunch?: number; dinner?: number }>;
+
 function buildInitialMealSelections(
   targetDate: string,
   memberList: Member[],
   mealsList: MealEntry[]
 ): {
-  selections: Record<string, { lunch: number; dinner: number }>;
+  selections: Record<string, MemberMealSelection>;
+  unitPrices: SavedMealPriceMap;
+  memberNames: Record<string, string>;
   foundAny: boolean;
 } {
   const isFri = isFridayDate(targetDate);
-  const initialMap: Record<string, { lunch: number; dinner: number }> = {};
+  const initialMap: Record<string, MemberMealSelection> = {};
+  const unitPrices: SavedMealPriceMap = {};
+  const memberNames: Record<string, string> = {};
 
   for (const m of memberList) {
     initialMap[m.id] = { lunch: 0, dinner: 0 };
+    memberNames[m.id] = m.name;
   }
 
   const foundAny = mealsList.length > 0;
@@ -76,15 +87,27 @@ function buildInitialMealSelections(
     if (!initialMap[entry.member_id]) {
       initialMap[entry.member_id] = { lunch: 0, dinner: 0 };
     }
+    if (!unitPrices[entry.member_id]) {
+      unitPrices[entry.member_id] = {};
+    }
+    if (entry.member?.name) {
+      memberNames[entry.member_id] = entry.member.name;
+    }
     if (entry.session === "lunch") {
       initialMap[entry.member_id].lunch = entry.quantity;
+      if (entry.unit_price > 0) {
+        unitPrices[entry.member_id].lunch = Number(entry.unit_price);
+      }
     }
     if (entry.session === "dinner") {
       initialMap[entry.member_id].dinner = isFri ? 0 : entry.quantity;
+      if (entry.unit_price > 0) {
+        unitPrices[entry.member_id].dinner = Number(entry.unit_price);
+      }
     }
   }
 
-  return { selections: initialMap, foundAny };
+  return { selections: initialMap, unitPrices, memberNames, foundAny };
 }
 
 function getCachedMealsForDate(targetDate: string): MealEntry[] | null {
@@ -97,7 +120,9 @@ function getCachedMealsForDate(targetDate: string): MealEntry[] | null {
 
 function computeInitialMealHydration(targetDate: string): {
   ready: boolean;
-  selections: Record<string, { lunch: number; dinner: number }>;
+  selections: Record<string, MemberMealSelection>;
+  unitPrices: SavedMealPriceMap;
+  memberNames: Record<string, string>;
   foundAny: boolean;
 } {
   const cachedMembers = getCachedItem<Member[]>("members");
@@ -107,12 +132,16 @@ function computeInitialMealHydration(targetDate: string): {
     return {
       ready: true,
       selections: built.selections,
+      unitPrices: built.unitPrices,
+      memberNames: built.memberNames,
       foundAny: built.foundAny,
     };
   }
   return {
     ready: false,
     selections: {},
+    unitPrices: {},
+    memberNames: {},
     foundAny: false,
   };
 }
@@ -170,11 +199,18 @@ function DailyMealEntryContent() {
 
   // Meal selections: member_id -> { lunch: 0 | 1 | 2..., dinner: 0 | 1 | 2... }
   const [mealSelections, setMealSelections] = React.useState<
-    Record<string, { lunch: number; dinner: number }>
+    Record<string, MemberMealSelection>
   >(() => initialHydration.selections);
   const [savedSelections, setSavedSelections] = React.useState<
-    Record<string, { lunch: number; dinner: number }>
+    Record<string, MemberMealSelection>
   >(() => initialHydration.selections);
+  const [savedUnitPrices, setSavedUnitPrices] = React.useState<SavedMealPriceMap>(
+    () => initialHydration.unitPrices
+  );
+  const [savedMemberNames, setSavedMemberNames] = React.useState<Record<string, string>>(
+    () => initialHydration.memberNames
+  );
+  const [expandedDetailDate, setExpandedDetailDate] = React.useState<string | null>(null);
 
   // Safety & UX states
   const [isConfirmOpen, setIsConfirmOpen] = React.useState(false);
@@ -200,6 +236,11 @@ function DailyMealEntryContent() {
 
   const isEntryCompleted = hasExistingRecord && !isEditingExisting;
   const showAttendanceSection = !hasExistingRecord || isEditingExisting;
+  const isDetailsExpanded = expandedDetailDate === selectedDate;
+
+  const toggleDetailsExpanded = () => {
+    setExpandedDetailDate((prev) => (prev === selectedDate ? null : selectedDate));
+  };
 
   // Keep activeDateRef synced for async race-condition safety
   const activeDateRef = React.useRef(selectedDate);
@@ -214,13 +255,15 @@ function DailyMealEntryContent() {
       // Apply synchronous cache if available before network check
       const cachedMeals = getCachedMealsForDate(targetDate);
       if (cachedMeals !== null && activeDateRef.current === targetDate) {
-        const { selections, foundAny } = buildInitialMealSelections(
+        const { selections, unitPrices, memberNames, foundAny } = buildInitialMealSelections(
           targetDate,
           currentMembers,
           cachedMeals
         );
         setMealSelections(selections);
         setSavedSelections(selections);
+        setSavedUnitPrices(unitPrices);
+        setSavedMemberNames(memberNames);
         setHasExistingRecord(foundAny);
         setIsEditingExisting(false);
       }
@@ -229,7 +272,7 @@ function DailyMealEntryContent() {
         const supabase = createClient();
         const existingMeals: MealEntry[] = await getMealsForDate(supabase, targetDate);
         if (activeDateRef.current !== targetDate) return;
-        const { selections, foundAny } = buildInitialMealSelections(
+        const { selections, unitPrices, memberNames, foundAny } = buildInitialMealSelections(
           targetDate,
           currentMembers,
           existingMeals
@@ -237,6 +280,8 @@ function DailyMealEntryContent() {
 
         setMealSelections(selections);
         setSavedSelections(selections);
+        setSavedUnitPrices(unitPrices);
+        setSavedMemberNames(memberNames);
         setHasExistingRecord(foundAny);
         setIsEditingExisting(false);
       } catch (err: unknown) {
@@ -267,7 +312,7 @@ function DailyMealEntryContent() {
         setCoverage(coverageData);
 
         if (activeDateRef.current === targetDate) {
-          const { selections, foundAny } = buildInitialMealSelections(
+          const { selections, unitPrices, memberNames, foundAny } = buildInitialMealSelections(
             targetDate,
             membersData,
             existingMeals
@@ -275,6 +320,8 @@ function DailyMealEntryContent() {
 
           setMealSelections(selections);
           setSavedSelections(selections);
+          setSavedUnitPrices(unitPrices);
+          setSavedMemberNames(memberNames);
           setHasExistingRecord(foundAny);
           setIsEditingExisting(false);
         }
@@ -434,21 +481,149 @@ function DailyMealEntryContent() {
 
   // Group Live Calculations
   const activeMembers = members.filter((m) => m.status === "active");
+  const memberById = React.useMemo(
+    () => new Map(members.map((m) => [m.id, m])),
+    [members]
+  );
 
-  const totalLunch = activeMembers.reduce(
+  // Inactive (or unlisted) members who already have saved meals on this date.
+  // Hidden from daily edit controls, but included in saved totals, details, and preserved on update.
+  const inactiveRecordedMembers = React.useMemo(() => {
+    const list: Array<{
+      id: string;
+      name: string;
+      status: Member["status"];
+      lunch: number;
+      dinner: number;
+      totalMeals: number;
+      cost: number;
+    }> = [];
+
+    for (const [memberId, sel] of Object.entries(mealSelections)) {
+      const member = memberById.get(memberId);
+      if (member && member.status === "active") continue;
+
+      const lunch = sel?.lunch || 0;
+      const dinner = isFriday ? 0 : sel?.dinner || 0;
+      const totalMeals = lunch + dinner;
+      if (totalMeals <= 0) continue;
+
+      const prices = savedUnitPrices[memberId];
+      const lunchPrice = prices?.lunch ?? effectiveMealPrice;
+      const dinnerPrice = prices?.dinner ?? effectiveMealPrice;
+      const cost = lunch * lunchPrice + dinner * dinnerPrice;
+
+      list.push({
+        id: memberId,
+        name: member?.name || savedMemberNames[memberId] || "Inactive Member",
+        status: member?.status || "inactive",
+        lunch,
+        dinner,
+        totalMeals,
+        cost,
+      });
+    }
+
+    return list.sort((a, b) => a.name.localeCompare(b.name));
+  }, [mealSelections, memberById, isFriday, savedUnitPrices, savedMemberNames, effectiveMealPrice]);
+
+  const activeTotalLunch = activeMembers.reduce(
     (sum, m) => sum + (mealSelections[m.id]?.lunch || 0),
     0
   );
-  const totalDinner = isFriday
+  const activeTotalDinner = isFriday
     ? 0
     : activeMembers.reduce((sum, m) => sum + (mealSelections[m.id]?.dinner || 0), 0);
+  const activeTotalMeals = activeTotalLunch + activeTotalDinner;
+  const activeTotalCost = activeMembers.reduce((sum, m) => {
+    const sel = mealSelections[m.id];
+    const lunch = sel?.lunch || 0;
+    const dinner = isFriday ? 0 : sel?.dinner || 0;
+    if (isEntryCompleted) {
+      const prices = savedUnitPrices[m.id];
+      const lunchPrice = prices?.lunch ?? effectiveMealPrice;
+      const dinnerPrice = prices?.dinner ?? effectiveMealPrice;
+      return sum + lunch * lunchPrice + dinner * dinnerPrice;
+    }
+    return sum + (lunch + dinner) * effectiveMealPrice;
+  }, 0);
+
+  const inactiveTotalLunch = inactiveRecordedMembers.reduce((sum, m) => sum + m.lunch, 0);
+  const inactiveTotalDinner = inactiveRecordedMembers.reduce((sum, m) => sum + m.dinner, 0);
+  const inactiveTotalMeals = inactiveTotalLunch + inactiveTotalDinner;
+  const inactiveTotalCost = inactiveRecordedMembers.reduce((sum, m) => sum + m.cost, 0);
+
+  const totalLunch = activeTotalLunch + inactiveTotalLunch;
+  const totalDinner = activeTotalDinner + inactiveTotalDinner;
   const totalDailyMeals = totalLunch + totalDinner;
-  const totalDailyCost = totalDailyMeals * effectiveMealPrice;
+  const totalDailyCost = activeTotalCost + inactiveTotalCost;
+
+  // Complete per-member breakdown for the saved-day expandable details panel
+  const dayMealBreakdown = React.useMemo(() => {
+    const rows: Array<{
+      member_id: string;
+      member_name: string;
+      status: Member["status"];
+      lunch: number;
+      dinner: number;
+      total_meals: number;
+      cost: number;
+    }> = [];
+
+    for (const m of members) {
+      if (m.status !== "active") continue;
+      const sel = mealSelections[m.id];
+      const lunch = sel?.lunch || 0;
+      const dinner = isFriday ? 0 : sel?.dinner || 0;
+      const totalMeals = lunch + dinner;
+      if (totalMeals <= 0) continue;
+
+      const prices = savedUnitPrices[m.id];
+      const lunchPrice = isEntryCompleted ? (prices?.lunch ?? effectiveMealPrice) : effectiveMealPrice;
+      const dinnerPrice = isEntryCompleted ? (prices?.dinner ?? effectiveMealPrice) : effectiveMealPrice;
+
+      rows.push({
+        member_id: m.id,
+        member_name: m.name,
+        status: m.status,
+        lunch,
+        dinner,
+        total_meals: totalMeals,
+        cost: lunch * lunchPrice + dinner * dinnerPrice,
+      });
+    }
+
+    for (const m of inactiveRecordedMembers) {
+      rows.push({
+        member_id: m.id,
+        member_name: m.name,
+        status: m.status,
+        lunch: m.lunch,
+        dinner: m.dinner,
+        total_meals: m.totalMeals,
+        cost: m.cost,
+      });
+    }
+
+    return rows.sort((a, b) => a.member_name.localeCompare(b.member_name));
+  }, [
+    members,
+    inactiveRecordedMembers,
+    mealSelections,
+    isFriday,
+    isEntryCompleted,
+    savedUnitPrices,
+    effectiveMealPrice,
+  ]);
 
   // Safe Reset Click handler - asks confirmation if there are meals selected
   const handleResetClick = () => {
-    if (totalDailyMeals === 0) {
-      toast.info("সব মেম্বারের মিল ইতিমধ্যেই ০ (Off) করা রয়েছে।");
+    if (activeTotalMeals === 0) {
+      toast.info(
+        inactiveTotalMeals > 0
+          ? "সক্রিয় মেম্বারদের মিল ইতিমধ্যেই ০ (Off) করা রয়েছে।"
+          : "সব মেম্বারের মিল ইতিমধ্যেই ০ (Off) করা রয়েছে।"
+      );
       return;
     }
     setIsResetConfirmOpen(true);
@@ -489,6 +664,13 @@ function DailyMealEntryContent() {
         Object.entries(mealSelections).map(([id, val]) => [id, { ...val }])
       );
       setSavedSelections(snapshot);
+      setSavedUnitPrices((prev) => {
+        const next: SavedMealPriceMap = { ...prev };
+        for (const m of activeMembers) {
+          next[m.id] = { lunch: effectiveMealPrice, dinner: effectiveMealPrice };
+        }
+        return next;
+      });
       setCoverage(updatedCoverage);
       setHasExistingRecord(true);
       setIsEditingExisting(false);
@@ -526,6 +708,8 @@ function DailyMealEntryContent() {
       }
       setMealSelections(resetMap);
       setSavedSelections(resetMap);
+      setSavedUnitPrices({});
+      setExpandedDetailDate(null);
       setCoverage(updatedCoverage);
       setHasExistingRecord(false);
       setIsEditingExisting(false);
@@ -719,7 +903,19 @@ function DailyMealEntryContent() {
         <Card className="border-border border-l-4 border-l-emerald-500 bg-card shadow-2xs animate-in fade-in slide-in-from-top-1">
           <CardContent className="p-5 sm:p-6 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-start gap-3.5 min-w-0">
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={toggleDetailsExpanded}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    toggleDetailsExpanded();
+                  }
+                }}
+                aria-expanded={isDetailsExpanded}
+                className="flex items-start gap-3.5 min-w-0 flex-1 rounded-xl -m-2 p-2 hover:bg-muted/40 transition-colors cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
                 <div className="h-11 w-11 rounded-xl bg-emerald-500/12 border border-emerald-500/25 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
                   <CheckCircle2 className="h-5.5 w-5.5" />
                 </div>
@@ -734,35 +930,145 @@ function DailyMealEntryContent() {
                       ? "Off Day — এই তারিখে কোনো মিল চলেনি হিসেবে সংরক্ষিত রয়েছে।"
                       : `${totalDailyMeals} meal${totalDailyMeals === 1 ? "" : "s"} (${totalLunch} lunch, ${isFriday ? 0 : totalDinner} dinner) • ${formatBDT(totalDailyCost)}`}
                   </p>
+                  <p className="text-[11px] font-medium text-primary inline-flex items-center gap-1 pt-0.5">
+                    <span>
+                      {isDetailsExpanded
+                        ? "Hide day breakdown"
+                        : `Click to view details (${dayMealBreakdown.length} ate${inactiveRecordedMembers.length > 0 ? `, incl. ${inactiveRecordedMembers.length} inactive` : ""})`}
+                    </span>
+                    {isDetailsExpanded ? (
+                      <ChevronUp className="h-3.5 w-3.5 shrink-0" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                  </p>
                 </div>
               </div>
 
-              {nextSkippedDate ? (
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0 w-full sm:w-auto">
                 <Button
                   type="button"
-                  variant="primary"
+                  variant="outline"
                   size="sm"
-                  onClick={() => handleDateChange(nextSkippedDate.meal_date, { scroll: true })}
-                  className="gap-1.5 h-9 text-xs shadow-2xs shrink-0 whitespace-nowrap w-full sm:w-auto"
+                  onClick={toggleDetailsExpanded}
+                  aria-expanded={isDetailsExpanded}
+                  className="gap-1.5 h-9 text-xs shrink-0 whitespace-nowrap flex-1 sm:flex-initial"
                 >
-                  <span>
-                    Next Missed: {formatShortDate(nextSkippedDate.meal_date)} ({nextSkippedDate.day_name.slice(0, 3)})
-                  </span>
-                  <ArrowRight className="h-3.5 w-3.5" />
+                  <span>{isDetailsExpanded ? "Hide Details" : "Details"}</span>
+                  {isDetailsExpanded ? (
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  )}
                 </Button>
-              ) : coverage && !coverage.is_today_entered && !isToday ? (
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="sm"
-                  onClick={() => handleDateChange(today, { scroll: true })}
-                  className="gap-1.5 h-9 text-xs shadow-2xs shrink-0 whitespace-nowrap w-full sm:w-auto"
-                >
-                  <span>Enter Today ({formatShortDate(today)})</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </Button>
-              ) : null}
+
+                {nextSkippedDate ? (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    onClick={() => handleDateChange(nextSkippedDate.meal_date, { scroll: true })}
+                    className="gap-1.5 h-9 text-xs shadow-2xs shrink-0 whitespace-nowrap flex-1 sm:flex-initial"
+                  >
+                    <span>
+                      Next Missed: {formatShortDate(nextSkippedDate.meal_date)} ({nextSkippedDate.day_name.slice(0, 3)})
+                    </span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Button>
+                ) : coverage && !coverage.is_today_entered && !isToday ? (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    onClick={() => handleDateChange(today, { scroll: true })}
+                    className="gap-1.5 h-9 text-xs shadow-2xs shrink-0 whitespace-nowrap flex-1 sm:flex-initial"
+                  >
+                    <span>Enter Today ({formatShortDate(today)})</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Button>
+                ) : null}
+              </div>
             </div>
+
+            {/* Expandable Member Meal Attendance Breakdown */}
+            {isDetailsExpanded && (
+              <div className="pt-4 border-t border-border/70 animate-in fade-in slide-in-from-top-1 duration-150">
+                <div className="p-3.5 sm:p-4 rounded-xl bg-muted/25 border border-border/70 space-y-2.5">
+                  <div className="flex items-center justify-between text-xs font-semibold text-muted-foreground pb-2 border-b border-border/60">
+                    <span className="flex items-center gap-1.5">
+                      <UtensilsCrossed className="h-3.5 w-3.5 text-primary shrink-0" />
+                      <span>
+                        Member Meal Attendance ({dayMealBreakdown.length} ate)
+                      </span>
+                    </span>
+                    <span>Cost Added</span>
+                  </div>
+
+                  {dayMealBreakdown.length > 0 ? (
+                    <>
+                      <div className="divide-y divide-border/50">
+                        {dayMealBreakdown.map((mm) => (
+                          <div
+                            key={mm.member_id}
+                            className="flex items-center justify-between gap-3 py-2 text-xs sm:text-sm"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <div
+                                className={`h-7 w-7 rounded-full font-bold flex items-center justify-center text-[10px] shrink-0 border ${
+                                  mm.status === "inactive"
+                                    ? "bg-muted text-muted-foreground border-border"
+                                    : "bg-primary/10 text-primary border-primary/20"
+                                }`}
+                              >
+                                {mm.member_name.slice(0, 2).toUpperCase()}
+                              </div>
+                              <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                                <span className="font-semibold text-foreground truncate">
+                                  {mm.member_name}
+                                </span>
+                                {mm.status === "inactive" && (
+                                  <Badge
+                                    variant="secondary"
+                                    className="text-[10px] px-1.5 py-0 h-4 shrink-0"
+                                  >
+                                    Inactive
+                                  </Badge>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2.5 sm:gap-3 shrink-0 tabular-nums">
+                              <span className="text-[11px] sm:text-xs text-muted-foreground whitespace-nowrap">
+                                L:{mm.lunch} D:{mm.dinner} ({mm.total_meals} meal{mm.total_meals === 1 ? "" : "s"})
+                              </span>
+                              <span className="font-bold text-foreground min-w-[46px] text-right">
+                                {formatBDT(mm.cost)}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-3 pt-2.5 border-t border-border/70 text-xs sm:text-sm font-bold">
+                        <span className="text-foreground">Total</span>
+                        <div className="flex items-center gap-2.5 sm:gap-3 tabular-nums">
+                          <span className="text-[11px] sm:text-xs font-semibold text-muted-foreground whitespace-nowrap">
+                            L:{totalLunch} D:{isFriday ? 0 : totalDinner} ({totalDailyMeals} meal{totalDailyMeals === 1 ? "" : "s"})
+                          </span>
+                          <span className="text-emerald-600 dark:text-emerald-400 min-w-[46px] text-right">
+                            {formatBDT(totalDailyCost)}
+                          </span>
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="text-xs text-muted-foreground py-2 text-center">
+                      No members took meals on this day (Off Day).
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
           </CardContent>
         </Card>
       )}
@@ -1247,6 +1553,10 @@ function DailyMealEntryContent() {
             <p className="text-[11px] sm:text-xs text-muted-foreground min-w-0">
               {!isEntryCompleted && !hasExistingRecord && totalDailyMeals === 0
                 ? "0 meals selected — saving marks this date as an Off Day."
+                : inactiveRecordedMembers.length > 0
+                ? isEntryCompleted
+                  ? `Rate: ${formatBDT(effectiveMealPrice)}/meal • ${activeMembers.length} active + ${inactiveRecordedMembers.length} inactive recorded`
+                  : `Rate: ${formatBDT(effectiveMealPrice)}/meal • ${activeMembers.length} active editable • ${inactiveRecordedMembers.length} inactive preserved (${inactiveTotalMeals} meal${inactiveTotalMeals === 1 ? "" : "s"})`
                 : `Rate: ${formatBDT(effectiveMealPrice)}/meal • ${activeMembers.length} active member${activeMembers.length === 1 ? "" : "s"}`}
             </p>
 
@@ -1268,7 +1578,10 @@ function DailyMealEntryContent() {
                   type="button"
                   variant="primary"
                   size="sm"
-                  onClick={() => setIsEditingExisting(true)}
+                  onClick={() => {
+                    setExpandedDetailDate(null);
+                    setIsEditingExisting(true);
+                  }}
                   disabled={isSaving}
                   className="gap-1.5 h-9 px-4 text-xs font-semibold shadow-2xs whitespace-nowrap shrink-0 flex-1 sm:flex-initial"
                 >
@@ -1470,6 +1783,34 @@ function DailyMealEntryContent() {
                         </tr>
                       );
                     })}
+                    {inactiveRecordedMembers.map((m) => (
+                      <tr key={m.id} className="bg-muted/30">
+                        <td className="py-2 px-3 font-medium text-muted-foreground">
+                          <span className="inline-flex items-center gap-1.5 flex-wrap">
+                            <span>{m.name}</span>
+                            <Badge variant="secondary" className="text-[9px] px-1.5 py-0 h-4">
+                              Inactive (Preserved)
+                            </Badge>
+                          </span>
+                        </td>
+                        <td className="py-2 px-2 text-center font-semibold text-amber-600/80 dark:text-amber-400/80">
+                          {m.lunch}
+                        </td>
+                        <td className="py-2 px-2 text-center font-semibold text-indigo-600/80 dark:text-indigo-400/80">
+                          {isFriday ? (
+                            <span className="text-muted-foreground/50 text-[10px]">বন্ধ</span>
+                          ) : (
+                            m.dinner
+                          )}
+                        </td>
+                        <td className="py-2 px-2 text-center font-bold text-muted-foreground">
+                          {m.totalMeals}
+                        </td>
+                        <td className="py-2 px-3 text-right font-medium text-muted-foreground">
+                          {formatBDT(m.cost)}
+                        </td>
+                      </tr>
+                    ))}
                   </tbody>
                   <tfoot className="bg-primary/10 font-bold border-t border-border text-foreground">
                     <tr>
@@ -1547,7 +1888,12 @@ function DailyMealEntryContent() {
                   আপনি কি নিশ্চিত যে <strong>{formatDate(selectedDate)}</strong> তারিখের সব মেম্বারের মিল নির্বাচন মুছে ফেলে ০ (Reset) করতে চান?
                 </p>
                 <p className="text-muted-foreground text-[11px]">
-                  বর্তমান নির্বাচিত মোট মিল: <strong>{totalDailyMeals} টি</strong>
+                  বর্তমান নির্বাচিত সক্রিয় মিল: <strong>{activeTotalMeals} টি</strong>
+                  {inactiveTotalMeals > 0 && (
+                    <span>
+                      {" "}• ইনঅ্যাক্টিভ মেম্বারের পূর্ববর্তী {inactiveTotalMeals} টি মিল অপরিবর্তিত থাকবে।
+                    </span>
+                  )}
                 </p>
               </div>
 
