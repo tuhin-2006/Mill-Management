@@ -13,16 +13,26 @@ import {
   fetchTrashItems,
   restoreTrashRecord,
 } from "@/lib/trash";
-import { TrashCategory } from "@/types";
+import { canEditFeature, canViewFeature } from "@/lib/permissions";
+import { FeatureKey, TrashCategory } from "@/types";
 
-async function authorizeAdmin() {
+async function authorizeTrashAccess(
+  feature: FeatureKey,
+  action: "view" | "edit"
+) {
   const supabase = await createServerClient();
   const callerProfile = await getCurrentUserProfile(supabase);
 
-  if (!callerProfile || callerProfile.role !== "admin") {
+  const allowed =
+    callerProfile &&
+    (action === "edit"
+      ? canEditFeature(callerProfile.role, callerProfile.permissions, feature)
+      : canViewFeature(callerProfile.role, callerProfile.permissions, feature));
+
+  if (!allowed) {
     return {
       errorResponse: NextResponse.json(
-        { error: "Forbidden: Only administrators can manage Trash." },
+        { error: "Forbidden: You do not have permission for this action." },
         { status: 403 }
       ),
       callerProfile: null,
@@ -34,7 +44,7 @@ async function authorizeAdmin() {
 
 export async function GET(req: Request) {
   try {
-    const auth = await authorizeAdmin();
+    const auth = await authorizeTrashAccess("trash", "view");
     if (auth.errorResponse) return auth.errorResponse;
 
     const url = new URL(req.url);
@@ -57,9 +67,6 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
-    const auth = await authorizeAdmin();
-    if (auth.errorResponse || !auth.callerProfile) return auth.errorResponse!;
-
     const body = await req.json();
     const { action, trashId, category, id, mealDate } = body as {
       action?:
@@ -74,6 +81,18 @@ export async function POST(req: Request) {
       id?: string;
       mealDate?: string;
     };
+
+    const requiredFeature: FeatureKey =
+      action === "trash_meals"
+        ? "meals"
+        : action === "trash_deposit"
+        ? "deposits"
+        : action === "trash_member"
+        ? "members"
+        : "trash";
+
+    const auth = await authorizeTrashAccess(requiredFeature, "edit");
+    if (auth.errorResponse || !auth.callerProfile) return auth.errorResponse!;
 
     const adminClient = createAdminClient();
     const actorId = auth.callerProfile.id;

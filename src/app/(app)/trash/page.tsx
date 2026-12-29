@@ -44,6 +44,8 @@ import {
   TrashPaymentPayload,
 } from "@/types";
 import { PageHeader } from "@/components/layout/page-header";
+import { ReadOnlyBanner } from "@/components/shared/read-only-banner";
+import { usePermissions } from "@/components/providers/permissions-provider";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -275,6 +277,9 @@ function TrashItemDetails({ item }: { item: TrashItem }) {
 }
 
 export default function TrashPage() {
+  const { canEdit, isReadOnly } = usePermissions();
+  const canEditTrash = canEdit("trash");
+  const readOnlyTrash = isReadOnly("trash");
   const [items, setItems] = React.useState<TrashItem[]>(() => {
     return getCachedItem<TrashItem[]>("trash_items_all") || [];
   });
@@ -463,7 +468,7 @@ export default function TrashPage() {
               <RotateCcw className="h-4 w-4" />
               <span>Refresh</span>
             </Button>
-            {activeSection !== "all" && activeSectionCount > 0 && (
+            {canEditTrash && activeSection !== "all" && activeSectionCount > 0 && (
               <Button
                 variant="outline"
                 size="sm"
@@ -479,6 +484,7 @@ export default function TrashPage() {
                 </span>
               </Button>
             )}
+            {canEditTrash && (
             <Button
               variant="destructive"
               size="sm"
@@ -492,9 +498,12 @@ export default function TrashPage() {
               <Trash2 className="h-4 w-4" />
               <span>Delete All ({items.length})</span>
             </Button>
+            )}
           </div>
         }
       />
+
+      {readOnlyTrash && <ReadOnlyBanner featureLabel="Trash" />}
 
       {/* 10-Day Automatic Retention Policy Notice */}
       <div className="rounded-xl border border-border bg-card p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -713,6 +722,8 @@ export default function TrashPage() {
                           )}
                         </Button>
 
+                        {canEditTrash && (
+                        <>
                         <Button
                           type="button"
                           variant="outline"
@@ -737,6 +748,8 @@ export default function TrashPage() {
                           <Trash2 className="h-3.5 w-3.5" />
                           <span>Delete</span>
                         </Button>
+                        </>
+                        )}
                       </div>
                     </div>
 

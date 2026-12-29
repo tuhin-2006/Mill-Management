@@ -18,6 +18,7 @@ import {
 } from "@/lib/email-statement";
 import { formatBDT, getTodayInDhaka } from "@/lib/date";
 import { executeWeeklyReportDispatch } from "@/lib/report-dispatcher";
+import { canEditFeature } from "@/lib/permissions";
 
 const GAS_WEBAPP_URL =
   process.env.GAS_WEBAPP_URL ||
@@ -62,13 +63,16 @@ function getDateRange(startDate: string, endDate: string): string[] {
 
 export async function POST(req: Request) {
   try {
-    // 1. Verify caller is authenticated Admin
+    // 1. Verify caller is Admin or Custom Profile with email_reports edit permission
     const supabase = await createServerClient();
     const callerProfile = await getCurrentUserProfile(supabase);
 
-    if (!callerProfile || callerProfile.role !== "admin") {
+    if (
+      !callerProfile ||
+      !canEditFeature(callerProfile.role, callerProfile.permissions, "email_reports")
+    ) {
       return NextResponse.json(
-        { error: "Forbidden: Only administrators can control email reporting." },
+        { error: "Forbidden: You do not have permission to manage email reporting." },
         { status: 403 }
       );
     }

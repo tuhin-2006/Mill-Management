@@ -27,6 +27,7 @@ import {
   SkippedMealDateInfo,
   MealEntryCoverage,
 } from "@/types";
+import { normalizePermissions } from "@/lib/permissions";
 import {
   addDaysToDateString,
   diffCalendarDays,
@@ -1854,12 +1855,16 @@ export async function getCurrentUserProfile(
   let role: UserRole = "member";
   let memberId: string | null = null;
   let memberName: string | undefined;
+  let displayName: string | null = null;
+  let permissions: UserProfile["permissions"] = {};
 
   if (profErr || !profile) {
     role = user.email?.toLowerCase().includes("admin") ? "admin" : "member";
   } else {
     role = (profile.role as UserRole) || (user.email?.toLowerCase().includes("admin") ? "admin" : "member");
     memberId = profile.member_id || null;
+    displayName = (profile as { display_name?: string | null }).display_name || null;
+    permissions = normalizePermissions((profile as { permissions?: unknown }).permissions);
     const joinedMember = (profile as { member?: { name?: string } | { name?: string }[] | null }).member;
     if (joinedMember && !Array.isArray(joinedMember) && joinedMember.name) {
       memberName = joinedMember.name;
@@ -1896,6 +1901,8 @@ export async function getCurrentUserProfile(
     id: user.id,
     email: user.email || "",
     role,
+    display_name: displayName,
+    permissions,
     member_id: memberId,
     member_name: memberName,
     created_at: profile?.created_at || new Date().toISOString(),

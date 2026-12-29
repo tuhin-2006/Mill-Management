@@ -36,6 +36,7 @@ import { MigrationAlert } from "@/components/shared/migration-alert";
 import { MemberBalanceTable } from "@/components/dashboard/member-balance-table";
 import { SkippedMealsBanner } from "@/components/meals/skipped-meals-banner";
 import { useRealtimeSync } from "@/hooks/use-realtime-sync";
+import { usePermissions } from "@/components/providers/permissions-provider";
 
 const AVATAR_COLORS = [
   "bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30",
@@ -81,6 +82,7 @@ export function AdminDashboard({
   isTableMissing = false,
   ssrNonce,
 }: AdminDashboardProps) {
+  const { canView, canEdit } = usePermissions();
   const cachedDash = React.useMemo(() => getCachedItem<DashboardData>("dashboard_data"), []);
   const resolvedInitialCoverage = React.useMemo(
     () =>
@@ -195,24 +197,30 @@ export function AdminDashboard({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
-            <Link href={`/meals?date=${summary.today_date}#entry`} prefetch={true}>
-              <Button size="sm" className="gap-2 shadow-xs text-xs sm:text-sm h-9">
-                <PlusCircle className="h-4 w-4" />
-                <span>Record Meal</span>
-              </Button>
-            </Link>
-            <Link href="/deposits" prefetch={true}>
-              <Button size="sm" variant="outline" className="gap-2 shadow-xs text-xs sm:text-sm h-9">
-                <Wallet className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                <span>Add Deposit</span>
-              </Button>
-            </Link>
-            <Link href="/ledger" prefetch={true}>
-              <Button size="sm" variant="ghost" className="gap-2 text-xs sm:text-sm h-9">
-                <FileText className="h-4 w-4" />
-                <span className="hidden sm:inline">Total Ledger</span>
-              </Button>
-            </Link>
+            {canView("meals") && (
+              <Link href={`/meals?date=${summary.today_date}#entry`} prefetch={true}>
+                <Button size="sm" className="gap-2 shadow-xs text-xs sm:text-sm h-9">
+                  <PlusCircle className="h-4 w-4" />
+                  <span>{canEdit("meals") ? "Record Meal" : "View Meals"}</span>
+                </Button>
+              </Link>
+            )}
+            {canView("deposits") && (
+              <Link href="/deposits" prefetch={true}>
+                <Button size="sm" variant="outline" className="gap-2 shadow-xs text-xs sm:text-sm h-9">
+                  <Wallet className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                  <span>{canEdit("deposits") ? "Add Deposit" : "View Deposits"}</span>
+                </Button>
+              </Link>
+            )}
+            {canView("ledger") && (
+              <Link href="/ledger" prefetch={true}>
+                <Button size="sm" variant="ghost" className="gap-2 text-xs sm:text-sm h-9">
+                  <FileText className="h-4 w-4" />
+                  <span className="hidden sm:inline">Total Ledger</span>
+                </Button>
+              </Link>
+            )}
           </div>
         </div>
 
@@ -224,7 +232,7 @@ export function AdminDashboard({
       <MigrationAlert isTableMissing={isTableMissing} />
 
       {/* Skipped Meal Entries Alert (Only displayed when past dates were skipped) */}
-      {mealCoverage.skipped_dates.length > 0 && (
+      {canView("meals") && mealCoverage.skipped_dates.length > 0 && (
         <SkippedMealsBanner
           skippedDates={mealCoverage.skipped_dates}
           isTodayEntered={mealCoverage.is_today_entered}

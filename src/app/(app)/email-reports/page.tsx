@@ -34,6 +34,8 @@ import {
 } from "@/lib/services";
 import { useRealtimeSync } from "@/hooks/use-realtime-sync";
 import { PageHeader } from "@/components/layout/page-header";
+import { ReadOnlyBanner } from "@/components/shared/read-only-banner";
+import { usePermissions } from "@/components/providers/permissions-provider";
 import { Card, CardHeader, CardTitle, CardContent, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -53,6 +55,9 @@ import { DateDirection } from "@/lib/table-filters";
 import { toast } from "sonner";
 
 export default function EmailReportsPage() {
+  const { canEdit, isReadOnly } = usePermissions();
+  const canEditEmailReports = canEdit("email_reports");
+  const readOnlyEmailReports = isReadOnly("email_reports");
   const cachedSettings = React.useMemo(() => getCachedItem<Settings>("settings"), []);
   const [members, setMembers] = React.useState<Member[]>(() => {
     return getCachedItem<Member[]>("members") || [];
@@ -442,6 +447,7 @@ export default function EmailReportsPage() {
               <RotateCw className="h-4 w-4" />
               <span>Refresh</span>
             </Button>
+            {canEditEmailReports && (
             <Button
               variant="primary"
               size="sm"
@@ -451,9 +457,12 @@ export default function EmailReportsPage() {
               <Send className="h-4 w-4" />
               <span>Send Reports Now</span>
             </Button>
+            )}
           </div>
         }
       />
+
+      {readOnlyEmailReports && <ReadOnlyBanner featureLabel="Email Reports" />}
 
       {/* 1. MASTER AUTOMATIC SENDING SWITCH CARD */}
       <Card
@@ -494,6 +503,7 @@ export default function EmailReportsPage() {
             </div>
 
             {/* BIG ON / OFF TOGGLE BUTTON */}
+            {canEditEmailReports && (
             <div className="flex flex-col items-center sm:items-end gap-2 shrink-0 w-full sm:w-auto pt-2 sm:pt-0 border-t sm:border-t-0 border-border/60">
               <button
                 type="button"
@@ -525,6 +535,7 @@ export default function EmailReportsPage() {
                 Click to turn {isAutoEnabled ? "OFF (Pause)" : "ON (Enable)"}
               </span>
             </div>
+            )}
           </div>
         </CardContent>
       </Card>
@@ -554,6 +565,7 @@ export default function EmailReportsPage() {
               <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block">
                 Scheduled Dispatch Time
               </span>
+              {canEditEmailReports && (
               <button
                 type="button"
                 onClick={() => {
@@ -567,6 +579,7 @@ export default function EmailReportsPage() {
                 <Edit2 className="h-3 w-3" />
                 <span>{isEditingSchedule ? "Cancel" : "Change"}</span>
               </button>
+              )}
             </div>
 
             {isEditingSchedule ? (
@@ -666,6 +679,7 @@ export default function EmailReportsPage() {
               </p>
             </div>
 
+            {canEditEmailReports && (
             <div className="flex flex-wrap items-center gap-2">
               <Input
                 type="email"
@@ -695,6 +709,7 @@ export default function EmailReportsPage() {
                 <ExternalLink className="h-3 w-3 text-muted-foreground" />
               </a>
             </div>
+            )}
           </div>
         </CardContent>
       </Card>
@@ -991,6 +1006,7 @@ export default function EmailReportsPage() {
               />
 
               {/* Clear Logs Button */}
+              {canEditEmailReports && (
               <Button
                 variant="outline"
                 size="sm"
@@ -1002,6 +1018,7 @@ export default function EmailReportsPage() {
                 <Trash2 className="h-3.5 w-3.5" />
                 <span>Clear Logs</span>
               </Button>
+              )}
             </div>
           </div>
         </CardHeader>
@@ -1023,7 +1040,7 @@ export default function EmailReportsPage() {
                     <th className="py-3 px-4">Type</th>
                     <th className="py-3 px-4 text-center">Status</th>
                     <th className="py-3 px-4">Details</th>
-                    <th className="py-3 px-3 text-center">Action</th>
+                    {canEditEmailReports && <th className="py-3 px-3 text-center">Action</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/60">
@@ -1060,6 +1077,7 @@ export default function EmailReportsPage() {
                       <td className="py-3 px-4 text-xs text-muted-foreground max-w-xs truncate">
                         {log.error_message || "Delivered via MailApp"}
                       </td>
+                      {canEditEmailReports && (
                       <td className="py-3 px-3 text-center">
                         <button
                           type="button"
@@ -1075,6 +1093,7 @@ export default function EmailReportsPage() {
                           )}
                         </button>
                       </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>

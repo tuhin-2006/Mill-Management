@@ -34,6 +34,8 @@ import {
 import { Settings } from "@/types";
 import { formatTime12Hour } from "@/lib/date";
 import { PageHeader } from "@/components/layout/page-header";
+import { ReadOnlyBanner } from "@/components/shared/read-only-banner";
+import { usePermissions } from "@/components/providers/permissions-provider";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -41,6 +43,9 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 
 export default function SettingsPage() {
+  const { isAdmin, canEdit, isReadOnly } = usePermissions();
+  const canEditSettings = canEdit("settings");
+  const readOnlySettings = isReadOnly("settings");
   const cachedSettings = React.useMemo(() => getCachedItem<Settings>("settings"), []);
   const cachedAdmin = React.useMemo(
     () => getCachedItem<{ id: string; email: string }>("admin_auth_info"),
@@ -107,6 +112,10 @@ export default function SettingsPage() {
   const [adminUserId, setAdminUserId] = React.useState<string | null>(() => cachedAdmin?.id || null);
 
   const loadViewerAccounts = React.useCallback(async (forceRefresh = false) => {
+    if (!isAdmin) {
+      setIsLoadingViewers(false);
+      return;
+    }
     try {
       if (forceRefresh) {
         invalidateCache("user_credentials");
@@ -118,7 +127,7 @@ export default function SettingsPage() {
     } finally {
       setIsLoadingViewers(false);
     }
-  }, []);
+  }, [isAdmin]);
 
   // Load existing settings and accounts
   React.useEffect(() => {
@@ -401,6 +410,8 @@ export default function SettingsPage() {
         description="Configure meal rates, email reporting schedule, and separate notification emails from login accounts."
       />
 
+      {readOnlySettings && <ReadOnlyBanner featureLabel="Settings" />}
+
       {/* Historical Integrity Info Note */}
       <div className="rounded-xl border border-border bg-card p-4 flex items-start gap-3">
         <div className="p-2 rounded-lg bg-primary/10 text-primary shrink-0">
@@ -591,12 +602,14 @@ export default function SettingsPage() {
                 )}
               </div>
 
+              {canEditSettings && (
               <div className="flex justify-end pt-2">
                 <Button type="submit" variant="primary" isLoading={isSavingSettings} className="gap-2 w-full sm:w-auto h-10 sm:h-9">
                   <Save className="h-4 w-4" />
                   <span>Save Meal Rates & Schedule</span>
                 </Button>
               </div>
+              )}
             </form>
           </CardContent>
         </Card>
@@ -640,6 +653,7 @@ export default function SettingsPage() {
                 </p>
               </div>
 
+              {canEditSettings && (
               <div className="flex justify-end pt-1">
                 <Button
                   type="submit"
@@ -651,10 +665,13 @@ export default function SettingsPage() {
                   <span>Save Report Email</span>
                 </Button>
               </div>
+              )}
             </form>
           </CardContent>
         </Card>
 
+        {isAdmin && (
+        <>
         {/* =========================================================================
             CARD 3: VIEWER LOGIN ACCOUNTS (ওয়েবসাইট লগইন ইউজারনেম ও পাসওয়ার্ড)
             ========================================================================= */}
@@ -1141,6 +1158,8 @@ export default function SettingsPage() {
             </form>
           </CardContent>
         </Card>
+        </>
+        )}
       </div>
     </div>
   );

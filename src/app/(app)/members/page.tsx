@@ -53,6 +53,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MigrationAlert } from "@/components/shared/migration-alert";
 import { MemberDetailsModal } from "@/components/members/member-details-modal";
+import { ReadOnlyBanner } from "@/components/shared/read-only-banner";
+import { usePermissions } from "@/components/providers/permissions-provider";
 import { toast } from "sonner";
 
 interface MemberCredentials {
@@ -89,6 +91,9 @@ const MONTH_NAMES_BN = [
 ];
 
 export default function MembersPage() {
+  const { isAdmin, canEdit, isReadOnly } = usePermissions();
+  const canEditMembers = canEdit("members");
+  const readOnlyMembers = isReadOnly("members");
   const [members, setMembers] = React.useState<Member[]>(() => {
     return getCachedItem<Member[]>("members") || [];
   });
@@ -210,14 +215,16 @@ export default function MembersPage() {
       setIsRefreshing(false);
     }
 
-    // Background fetch credentials without blocking member table rendering
-    try {
-      const creds = await getAdminUserCredentials();
-      setCredentialsMap(creds);
-    } catch (e) {
-      console.warn("Could not load user credentials:", e);
+    // Background fetch credentials only for true administrators
+    if (isAdmin) {
+      try {
+        const creds = await getAdminUserCredentials();
+        setCredentialsMap(creds);
+      } catch (e) {
+        console.warn("Could not load user credentials:", e);
+      }
     }
-  }, []);
+  }, [isAdmin]);
 
   React.useEffect(() => {
     loadData();
@@ -575,6 +582,7 @@ export default function MembersPage() {
               <RefreshCw className="h-4 w-4" />
               <span>Refresh</span>
             </Button>
+            {canEditMembers && (
             <Button
               variant="primary"
               size="sm"
@@ -583,7 +591,7 @@ export default function MembersPage() {
                 setNewMemberEmail("");
                 setNewMemberUsername("");
                 setNewMemberPassword("Password123!");
-                setCreateAccountWithMember(true);
+                setCreateAccountWithMember(isAdmin);
                 setIsAddOpen(true);
               }}
               className="gap-1.5 shadow-xs"
@@ -591,9 +599,12 @@ export default function MembersPage() {
               <UserPlus className="h-4 w-4" />
               <span>Add Member</span>
             </Button>
+            )}
           </div>
         }
       />
+
+      {readOnlyMembers && <ReadOnlyBanner featureLabel="Members" />}
 
       <MigrationAlert isTableMissing={isTableMissing} />
 
@@ -833,9 +844,13 @@ export default function MembersPage() {
                           </div>
                         </td>
 
-                        {/* Portal Login Credentials (Username & Password Access) */}
+                        {/* Portal Login Credentials (Username & Password Access - Admin Only) */}
                         <td className="py-3.5 px-3">
-                          {member.user_id || creds ? (
+                          {!isAdmin ? (
+                            <span className="text-[11px] text-muted-foreground">
+                              {member.user_id ? "Configured" : "Not Set"}
+                            </span>
+                          ) : member.user_id || creds ? (
                             <button
                               type="button"
                               onClick={() => handleOpenCredentials(member)}
@@ -929,6 +944,7 @@ export default function MembersPage() {
                         <td className="py-3.5 px-4 text-center">
                           <div className="flex items-center justify-center gap-1">
                             {/* Send Statement Email */}
+                            {isAdmin && (
                             <Button
                               variant="outline"
                               size="icon"
@@ -938,6 +954,7 @@ export default function MembersPage() {
                             >
                               <Mail className="h-3.5 w-3.5" />
                             </Button>
+                            )}
 
                             {/* View History */}
                             <Button
@@ -951,6 +968,8 @@ export default function MembersPage() {
                             </Button>
 
                             {/* Edit Name, Email & Initial Balance */}
+                            {canEditMembers && (
+                            <>
                             <Button
                               variant="outline"
                               size="icon"
@@ -991,6 +1010,8 @@ export default function MembersPage() {
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </Button>
+                            </>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -1061,7 +1082,8 @@ export default function MembersPage() {
                   </span>
                 </div>
 
-                {/* Login Credentials Pill */}
+                {/* Login Credentials Pill (Admin only for password view/setup) */}
+                {isAdmin && (
                 <div className="flex items-center justify-between p-2 rounded-lg bg-muted/40 border border-border/60 text-xs">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <KeyRound className="h-3.5 w-3.5 text-primary shrink-0" />
@@ -1078,6 +1100,7 @@ export default function MembersPage() {
                     {member.user_id || creds ? "View Pass / Reset" : "+ Setup Login"}
                   </button>
                 </div>
+                )}
 
                 {/* Financial Summary */}
                 <div className="grid grid-cols-3 gap-2 p-2 rounded-lg bg-muted/30 text-xs text-center font-mono">
@@ -1103,6 +1126,7 @@ export default function MembersPage() {
                 {/* Action Buttons */}
                 <div className="space-y-2 pt-2 border-t border-border/50">
                   <div className="flex items-center gap-2">
+                    {isAdmin && (
                     <Button
                       variant="outline"
                       size="sm"
@@ -1112,6 +1136,7 @@ export default function MembersPage() {
                       <Mail className="h-3.5 w-3.5 shrink-0" />
                       <span>Send Mail</span>
                     </Button>
+                    )}
                     <Button
                       variant="outline"
                       size="sm"
@@ -1122,6 +1147,7 @@ export default function MembersPage() {
                       <span>History</span>
                     </Button>
                   </div>
+                  {canEditMembers && (
                   <div className="flex items-center gap-2">
                     <Button
                       variant="outline"
@@ -1162,6 +1188,7 @@ export default function MembersPage() {
                       <Trash2 className="h-3.5 w-3.5" />
                     </Button>
                   </div>
+                  )}
                 </div>
               </CardContent>
             </Card>

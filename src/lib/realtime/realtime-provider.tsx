@@ -218,9 +218,13 @@ export function RealtimeProvider({
       channels.push(groupBroadcastChannel);
 
       // 2. Role-specific Subscriptions
-      if (userRole === "admin") {
-        // ADMIN: Receives all authorized management updates
-        const adminChannel = supabase.channel("admin_realtime_sync");
+      if (userRole === "admin" || userRole === "custom") {
+        // ADMIN & CUSTOM: Receives authorized management updates (filtered server-side by RLS)
+        const adminChannel = supabase.channel(
+          userRole === "admin"
+            ? "admin_realtime_sync"
+            : `custom_realtime_sync_${userEmail || "user"}`
+        );
 
         adminChannel
           .on(

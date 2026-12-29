@@ -7,12 +7,32 @@ export type Nullable<T> = T | null;
 export type MealSession = "lunch" | "dinner";
 export type MemberStatus = "active" | "inactive";
 
-export type UserRole = "admin" | "member" | "group_ledger_viewer";
+export type UserRole = "admin" | "member" | "group_ledger_viewer" | "custom";
+
+export type FeatureKey =
+  | "dashboard"
+  | "meals"
+  | "members"
+  | "deposits"
+  | "ledger"
+  | "reports"
+  | "email_reports"
+  | "trash"
+  | "settings";
+
+export interface FeaturePermission {
+  view: boolean;
+  edit: boolean;
+}
+
+export type UserPermissions = Partial<Record<FeatureKey, FeaturePermission>>;
 
 export interface UserProfile {
   id: string;
   email: string;
   role: UserRole;
+  display_name?: string | null;
+  permissions?: UserPermissions;
   member_id?: string | null;
   created_at: string;
 }

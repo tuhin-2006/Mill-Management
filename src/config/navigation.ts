@@ -11,9 +11,11 @@ import {
   Receipt,
   FileSpreadsheet,
   Trash2,
+  ShieldCheck,
   type LucideIcon,
 } from "lucide-react";
-import { UserRole } from "@/types";
+import { UserPermissions, UserRole } from "@/types";
+import { canViewFeature, getFeatureForPath } from "@/lib/permissions";
 
 export interface NavItem {
   label: string;
@@ -64,6 +66,11 @@ export const adminNavigation: NavItem[] = [
     icon: Trash2,
   },
   {
+    label: "Access Profiles",
+    href: "/access-profiles",
+    icon: ShieldCheck,
+  },
+  {
     label: "Settings",
     href: "/settings",
     icon: Settings,
@@ -108,10 +115,19 @@ export const viewerNavigation: NavItem[] = [
 
 export const navigationConfig: NavItem[] = adminNavigation;
 
-export function getNavigationForRole(role: UserRole = "member"): NavItem[] {
+export function getNavigationForRole(
+  role: UserRole = "member",
+  permissions?: UserPermissions | null
+): NavItem[] {
   switch (role) {
     case "admin":
       return adminNavigation;
+    case "custom":
+      return adminNavigation.filter((item) => {
+        const feature = getFeatureForPath(item.href);
+        if (!feature || feature === "access_profiles") return false;
+        return canViewFeature("custom", permissions, feature);
+      });
     case "group_ledger_viewer":
       return viewerNavigation;
     case "member":

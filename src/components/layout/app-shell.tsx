@@ -32,7 +32,13 @@ import {
 } from "@/lib/services";
 import { useInactivityLogout } from "@/hooks/use-inactivity-logout";
 import { useRealtimeSync } from "@/hooks/use-realtime-sync";
-import { MealEntryCoverage, UserRole } from "@/types";
+import { PermissionsProvider } from "@/components/providers/permissions-provider";
+import {
+  canViewFeature,
+  getFirstAllowedPath,
+  isPathAllowedForUser,
+} from "@/lib/permissions";
+import { MealEntryCoverage, UserPermissions, UserRole } from "@/types";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -42,6 +48,8 @@ export interface AppShellProps {
   userEmail?: string;
   memberName?: string;
   memberId?: string | null;
+  displayName?: string | null;
+  permissions?: UserPermissions;
 }
 
 function RealtimeStatusBadge() {
@@ -91,22 +99,32 @@ export function AppShell({
   userEmail,
   memberName,
   memberId,
+  displayName,
+  permissions = {},
 }: AppShellProps) {
   return (
-    <RealtimeProvider
+    <PermissionsProvider
       userRole={userRole}
-      memberId={memberId}
-      userEmail={userEmail}
+      permissions={permissions}
+      displayName={displayName}
     >
-      <AppShellInner
+      <RealtimeProvider
         userRole={userRole}
-        userEmail={userEmail}
-        memberName={memberName}
         memberId={memberId}
+        userEmail={userEmail}
       >
-        {children}
-      </AppShellInner>
-    </RealtimeProvider>
+        <AppShellInner
+          userRole={userRole}
+          userEmail={userEmail}
+          memberName={memberName}
+          memberId={memberId}
+          displayName={displayName}
+          permissions={permissions}
+        >
+          {children}
+        </AppShellInner>
+      </RealtimeProvider>
+    </PermissionsProvider>
   );
 }
 
@@ -116,17 +134,20 @@ function AppShellInner({
   userEmail,
   memberName,
   memberId,
+  displayName,
+  permissions = {},
 }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = React.useState(false);
   const [isCollapsed, setIsCollapsed] = React.useState(false);
   const [isLoggingOut, setIsLoggingOut] = React.useState(false);
+  const canViewMeals = canViewFeature(userRole, permissions, "meals");
   const [missedInfo, setMissedInfo] = React.useState<{
     count: number;
     latestDate: string | null;
   }>(() => {
-    if (userRole !== "admin") return { count: 0, latestDate: null };
+    if (!canViewMeals) return { count: 0, latestDate: null };
     const cached = getCachedItem<MealEntryCoverage>("meal_coverage");
     return {
       count: cached?.skipped_dates.length || 0,
@@ -135,11 +156,11 @@ function AppShellInner({
   });
 
   const navItems: NavItem[] = React.useMemo(() => {
-    return getNavigationForRole(userRole);
-  }, [userRole]);
+    return getNavigationForRole(userRole, permissions);
+  }, [userRole, permissions]);
 
   const refreshSkippedMealsCount = React.useCallback(async () => {
-    if (userRole !== "admin") return;
+    if (!canViewMeals) return;
     try {
       const supabase = createClient();
       const cov = await getMealEntryCoverage(supabase);
@@ -150,22 +171,22 @@ function AppShellInner({
     } catch {
       // Keep UI resilient if tables are not initialized yet
     }
-  }, [userRole]);
+  }, [canViewMeals]);
 
   React.useEffect(() => {
-    if (userRole !== "admin") return;
+    if (!canViewMeals) return;
     const timer = window.setTimeout(() => {
       void refreshSkippedMealsCount();
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [userRole, refreshSkippedMealsCount]);
+  }, [canViewMeals, refreshSkippedMealsCount]);
 
   useRealtimeSync(
     ["meals", "all"],
     () => {
       void refreshSkippedMealsCount();
     },
-    userRole === "admin"
+    canViewMeals
   );
 
   // Pre-warm all permitted Next.js routes and data cache once idle after mount
@@ -228,26 +249,27 @@ function AppShellInner({
   }, [userRole]);
 
   // Client-side route guard for non-admin roles
+  const fallbackPath = React.useMemo(
+    () => getFirstAllowedPath(userRole, permissions),
+    [userRole, permissions]
+  );
+
   const isUnauthorized = React.useMemo(() => {
-    if (userRole === "member") {
-      return !["/", "/my-meals", "/my-deposits", "/my-statement"].includes(pathname);
-    }
-    if (userRole === "group_ledger_viewer") {
-      return !["/", "/reports"].includes(pathname);
-    }
-    return false;
-  }, [userRole, pathname]);
+    return !isPathAllowedForUser(userRole, pathname, permissions);
+  }, [userRole, pathname, permissions]);
 
   React.useEffect(() => {
-    if (isUnauthorized) {
+    if (isUnauthorized && fallbackPath !== pathname) {
       toast.error(
         userRole === "member"
           ? "Access restricted. Redirecting to personal dashboard..."
-          : "Access restricted. Redirecting to aggregate dashboard..."
+          : userRole === "group_ledger_viewer"
+          ? "Access restricted. Redirecting to aggregate dashboard..."
+          : "Access restricted for this profile. Redirecting..."
       );
-      router.replace("/");
+      router.replace(fallbackPath);
     }
-  }, [isUnauthorized, userRole, router]);
+  }, [isUnauthorized, userRole, fallbackPath, pathname, router]);
 
   const handleLogout = async () => {
     try {
@@ -275,6 +297,12 @@ function AppShellInner({
           badge: "Administrator",
           color: "text-emerald-600 dark:text-emerald-400",
         };
+      case "custom":
+        return {
+          title: displayName ? `${displayName} (Custom Profile)` : "Custom Access Profile",
+          badge: "Custom Access",
+          color: "text-amber-600 dark:text-amber-400",
+        };
       case "group_ledger_viewer":
         return {
           title: "Group Ledger Audit Session",
@@ -289,7 +317,7 @@ function AppShellInner({
           color: "text-primary",
         };
     }
-  }, [userRole, memberName]);
+  }, [userRole, memberName, displayName]);
 
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col md:flex-row w-full overflow-x-clip">
@@ -645,6 +673,27 @@ function AppShellInner({
             </Link>
           </>
         )}
+
+        {userRole === "custom" &&
+          navItems.slice(0, 4).map((item) => {
+            const Icon = item.icon;
+            const isActive = pathname === item.href;
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                prefetch={true}
+                onTouchStart={() => handleNavIntent(item.href)}
+                className={cn(
+                  "flex flex-col items-center justify-center flex-1 py-1 text-[10px] font-medium transition-colors min-w-0",
+                  isActive ? "text-primary font-bold" : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                <Icon className="h-4.5 w-4.5 mb-0.5 shrink-0" />
+                <span className="truncate max-w-[64px]">{item.label.split(" ")[0]}</span>
+              </Link>
+            );
+          })}
 
         {userRole === "member" && (
           <>

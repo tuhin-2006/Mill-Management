@@ -52,6 +52,8 @@ import {
 } from "@/lib/date";
 import { Member, MealEntry, Settings, MealEntryCoverage } from "@/types";
 import { PageHeader } from "@/components/layout/page-header";
+import { ReadOnlyBanner } from "@/components/shared/read-only-banner";
+import { usePermissions } from "@/components/providers/permissions-provider";
 import { SkippedMealsBanner } from "@/components/meals/skipped-meals-banner";
 import { MealEntryCalendar } from "@/components/meals/meal-entry-calendar";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
@@ -162,6 +164,9 @@ export default function DailyMealEntryPage() {
 }
 
 function DailyMealEntryContent() {
+  const { canEdit, isReadOnly } = usePermissions();
+  const canEditMeals = canEdit("meals");
+  const readOnlyMeals = isReadOnly("meals");
   const searchParams = useSearchParams();
   const { broadcastGroupSync } = useRealtime();
   const today = getTodayInDhaka();
@@ -234,8 +239,8 @@ function DailyMealEntryContent() {
     return JSON.stringify(mealSelections) !== JSON.stringify(savedSelections);
   }, [mealSelections, savedSelections]);
 
-  const isEntryCompleted = hasExistingRecord && !isEditingExisting;
-  const showAttendanceSection = !hasExistingRecord || isEditingExisting;
+  const isEntryCompleted = (hasExistingRecord && !isEditingExisting) || !canEditMeals;
+  const showAttendanceSection = canEditMeals && (!hasExistingRecord || isEditingExisting);
   const isDetailsExpanded = expandedDetailDate === selectedDate;
 
   const toggleDetailsExpanded = () => {
@@ -830,6 +835,8 @@ function DailyMealEntryContent() {
           </div>
         }
       />
+
+      {readOnlyMeals && <ReadOnlyBanner featureLabel="Daily Meal Entry" />}
 
       {/* Action-First Responsive Workspace (Left: Entry Form • Right: Sticky Calendar on xl+) */}
       <div
@@ -1661,7 +1668,7 @@ function DailyMealEntryContent() {
                 : `Rate: ${formatBDT(effectiveMealPrice)}/meal • ${activeMembers.length} active member${activeMembers.length === 1 ? "" : "s"}`}
             </p>
 
-            {isEntryCompleted ? (
+            {canEditMeals && isEntryCompleted ? (
               <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
                 <Button
                   type="button"
@@ -1690,7 +1697,7 @@ function DailyMealEntryContent() {
                   <span>Update Meals</span>
                 </Button>
               </div>
-            ) : (
+            ) : canEditMeals ? (
               <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0 w-full sm:w-auto">
                 {hasExistingRecord && isEditingExisting && (
                   <Button
@@ -1750,7 +1757,7 @@ function DailyMealEntryContent() {
                   </span>
                 </Button>
               </div>
-            )}
+            ) : null}
           </div>
         </CardContent>
       </Card>

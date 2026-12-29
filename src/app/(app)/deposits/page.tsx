@@ -28,6 +28,8 @@ import { DepositSortControls } from "@/components/shared/table-filter-bar";
 import { DepositSortOrder, filterAndSortDeposits } from "@/lib/table-filters";
 import { Member, Deposit } from "@/types";
 import { PageHeader } from "@/components/layout/page-header";
+import { ReadOnlyBanner } from "@/components/shared/read-only-banner";
+import { usePermissions } from "@/components/providers/permissions-provider";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -35,6 +37,9 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 
 export default function DepositsPage() {
+  const { canEdit, isReadOnly } = usePermissions();
+  const canEditDeposits = canEdit("deposits");
+  const readOnlyDeposits = isReadOnly("deposits");
   const { broadcastGroupSync } = useRealtime();
   const [members, setMembers] = React.useState<Member[]>(() => {
     return getCachedItem<Member[]>("members") || [];
@@ -242,6 +247,8 @@ export default function DepositsPage() {
         description="Record and track member fund deposits and running cash balances."
       />
 
+      {readOnlyDeposits && <ReadOnlyBanner featureLabel="Deposit & Balance" />}
+
       {/* Summary KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <Card>
@@ -306,6 +313,7 @@ export default function DepositsPage() {
       </div>
 
       {/* Form: Record New Deposit */}
+      {canEditDeposits && (
       <Card>
         <CardHeader>
           <CardTitle className="text-base flex items-center gap-2">
@@ -381,6 +389,7 @@ export default function DepositsPage() {
           </form>
         </CardContent>
       </Card>
+      )}
 
       {/* Deposit History Table */}
       <Card>
@@ -454,7 +463,7 @@ export default function DepositsPage() {
                       <th className="py-3 px-4">Member</th>
                       <th className="py-3 px-4 text-right">Amount</th>
                       <th className="py-3 px-4">Note / Description</th>
-                      <th className="py-3 px-4 text-right">Actions</th>
+                      {canEditDeposits && <th className="py-3 px-4 text-right">Actions</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
@@ -477,6 +486,7 @@ export default function DepositsPage() {
                         <td className="py-3 px-4 text-muted-foreground text-xs">
                           {dep.note || "—"}
                         </td>
+                        {canEditDeposits && (
                         <td className="py-3 px-4 text-right">
                           <div className="flex items-center justify-end gap-1">
                             <Button
@@ -511,6 +521,7 @@ export default function DepositsPage() {
                             </Button>
                           </div>
                         </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>
@@ -544,6 +555,7 @@ export default function DepositsPage() {
                         {dep.note && <span className="ml-1 text-muted-foreground truncate">• {dep.note}</span>}
                       </div>
 
+                      {canEditDeposits && (
                       <div className="flex items-center gap-1 shrink-0">
                         <Button
                           variant="ghost"
@@ -576,6 +588,7 @@ export default function DepositsPage() {
                           <span>Delete</span>
                         </Button>
                       </div>
+                      )}
                     </div>
                   </div>
                 ))}

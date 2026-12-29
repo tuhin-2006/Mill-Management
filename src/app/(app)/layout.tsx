@@ -6,16 +6,20 @@ import {
   getServerCurrentUserProfile,
 } from "@/lib/supabase/server";
 import { AppShell } from "@/components/layout/app-shell";
+import { getFirstAllowedPath, isPathAllowedForUser } from "@/lib/permissions";
+import { UserPermissions, UserRole } from "@/types";
 
 export default async function AppLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  let userRole: "admin" | "member" | "group_ledger_viewer" = "admin";
+  let userRole: UserRole = "admin";
   let userEmail: string | undefined;
   let memberName: string | undefined;
   let memberId: string | null = null;
+  let displayName: string | null = null;
+  let permissions: UserPermissions = {};
 
   try {
     const supabase = await createClient();
@@ -31,21 +35,18 @@ export default async function AppLayout({
       userRole = profile.role;
       memberName = profile.member_name;
       memberId = profile.member_id || null;
+      displayName = profile.display_name || null;
+      permissions = profile.permissions || {};
     }
 
-    // Server-Side Role Route Guard
+    // Server-Side Role & Custom Permission Route Guard
     const headerList = await headers();
     const pathname = headerList.get("x-pathname") || "";
 
-    if (userRole === "member") {
-      const allowedMemberPaths = ["/", "/my-meals", "/my-deposits", "/my-statement"];
-      if (pathname && !allowedMemberPaths.includes(pathname)) {
-        redirect("/");
-      }
-    } else if (userRole === "group_ledger_viewer") {
-      const allowedViewerPaths = ["/", "/reports"];
-      if (pathname && !allowedViewerPaths.includes(pathname)) {
-        redirect("/");
+    if (pathname && !isPathAllowedForUser(userRole, pathname, permissions)) {
+      const fallback = getFirstAllowedPath(userRole, permissions);
+      if (fallback !== pathname) {
+        redirect(fallback);
       }
     }
   } catch (err: unknown) {
@@ -76,6 +77,8 @@ export default async function AppLayout({
       userEmail={userEmail}
       memberName={memberName}
       memberId={memberId}
+      displayName={displayName}
+      permissions={permissions}
     >
       {children}
     </AppShell>
