@@ -77,10 +77,13 @@ html {
 
 @supports (padding-bottom: env(safe-area-inset-bottom)) {
   .safe-bottom {
-    padding-bottom: calc(0.35rem + env(safe-area-inset-bottom));
+    padding-bottom: calc(0.45rem + env(safe-area-inset-bottom));
   }
   .safe-bottom-float {
-    bottom: calc(0.65rem + env(safe-area-inset-bottom));
+    bottom: calc(0.75rem + env(safe-area-inset-bottom));
+  }
+  .safe-bottom-sheet {
+    padding-bottom: calc(1.25rem + env(safe-area-inset-bottom));
   }
 }
 
@@ -88,25 +91,129 @@ html {
   .safe-bottom-float {
     bottom: 0.75rem;
   }
+  .safe-bottom-sheet {
+    padding-bottom: 1.25rem;
+  }
 }
 
-.nav-spring {
+/* Mobile Floating Glass Navigation & Bottom Sheet Animations (GPU-only, 60fps) */
+.mob-nav-indicator {
+  transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.mob-nav-item {
   transition:
-    transform 420ms cubic-bezier(0.34, 1.4, 0.5, 1),
-    opacity 220ms ease,
-    background-color 220ms ease,
-    color 220ms ease;
+    color 200ms ease,
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-@keyframes navBadgePop {
-  0%, 100% {
-    transform: scale(1);
+.mob-nav-icon {
+  transition:
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 240ms ease,
+    color 200ms ease;
+}
+
+@keyframes mobNavDockEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale(0.97);
   }
-  50% {
-    transform: scale(1.12);
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
-.nav-badge-pulse {
-  animation: navBadgePop 2.2s ease-in-out infinite;
+.mob-dock-enter {
+  animation: mobNavDockEnter 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes mobBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes mobBackdropOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes mobSheetUp {
+  from {
+    opacity: 0.4;
+    transform: translate3d(0, 100%, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes mobSheetDown {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 100%, 0);
+  }
+}
+
+@keyframes mobSheetItemIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.mob-backdrop-in {
+  animation: mobBackdropIn 220ms ease-out both;
+}
+
+.mob-backdrop-out {
+  animation: mobBackdropOut 240ms ease-in both;
+}
+
+.mob-sheet-in {
+  animation: mobSheetUp 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.mob-sheet-out {
+  animation: mobSheetDown 240ms cubic-bezier(0.4, 0, 1, 1) both;
+  will-change: transform, opacity;
+}
+
+.mob-sheet-item {
+  animation: mobSheetItemIn 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mob-nav-indicator,
+  .mob-nav-item,
+  .mob-nav-icon,
+  .mob-dock-enter,
+  .mob-backdrop-in,
+  .mob-backdrop-out,
+  .mob-sheet-in,
+  .mob-sheet-out,
+  .mob-sheet-item {
+    animation: none !important;
+    transition: none !important;
+  }
 }
