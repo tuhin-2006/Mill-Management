@@ -25,6 +25,7 @@ import { Button } from "@/components/ui/button";
 import { createClient } from "@/lib/supabase/client";
 import {
   getCachedItem,
+  getFromCache,
   getMealEntryCoverage,
   invalidateCache,
   warmClientDataForRole,
@@ -175,9 +176,11 @@ function AppShellInner({
 
   React.useEffect(() => {
     if (!canViewMeals) return;
+    // Skip redundant meal_entries scan when fresh coverage was already seeded by SSR
+    if (getFromCache<MealEntryCoverage>("meal_coverage")) return;
     const timer = window.setTimeout(() => {
       void refreshSkippedMealsCount();
-    }, 300);
+    }, 800);
     return () => window.clearTimeout(timer);
   }, [canViewMeals, refreshSkippedMealsCount]);
 
@@ -189,27 +192,39 @@ function AppShellInner({
     canViewMeals
   );
 
-  // Pre-warm all permitted Next.js routes and data cache once idle after mount
+  // Pre-warm permitted Next.js routes and data cache once idle (never competes with initial load)
   React.useEffect(() => {
     if (typeof window === "undefined") return;
 
-    const routeTimer = window.setTimeout(() => {
-      router.prefetch("/login");
+    const runRoutePrefetch = () => {
       for (const item of navItems) {
-        router.prefetch(item.href);
+        if (item.href !== pathname) {
+          router.prefetch(item.href);
+        }
       }
-    }, 150);
+    };
+
+    const routeTimer = window.setTimeout(() => {
+      const win = window as Window & {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      };
+      if (typeof win.requestIdleCallback === "function") {
+        win.requestIdleCallback(runRoutePrefetch, { timeout: 2500 });
+      } else {
+        runRoutePrefetch();
+      }
+    }, 1500);
 
     const dataTimer = window.setTimeout(() => {
       const supabase = createClient();
-      warmClientDataForRole(supabase, userRole, memberId);
-    }, 650);
+      warmClientDataForRole(supabase, userRole, memberId, permissions);
+    }, 1800);
 
     return () => {
       window.clearTimeout(routeTimer);
       window.clearTimeout(dataTimer);
     };
-  }, [navItems, router, userRole, memberId]);
+  }, [navItems, router, userRole, memberId, permissions, pathname]);
 
   const handleNavIntent = React.useCallback(
     (href: string) => {
@@ -243,7 +258,7 @@ function AppShellInner({
           }
         })
         .catch(() => {});
-    }, 3000);
+    }, 15000);
 
     return () => window.clearTimeout(timer);
   }, [userRole]);

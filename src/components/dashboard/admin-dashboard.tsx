@@ -148,8 +148,8 @@ export function AdminDashboard({
     refreshData,
   ]);
 
-  // Real-time synchronization for manager dashboard
-  useRealtimeSync(["meals", "deposits", "members", "settings", "all"], () => {
+  // Real-time synchronization for manager dashboard (settings changes don't affect dashboard metrics)
+  useRealtimeSync(["meals", "deposits", "members", "all"], () => {
     void refreshData();
   });
 

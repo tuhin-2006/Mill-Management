@@ -26,7 +26,7 @@ import { useRealtime } from "@/lib/realtime/realtime-provider";
 import { formatBDT, formatDate, getTodayInDhaka, getPresetDateRange, DatePreset } from "@/lib/date";
 import { DepositSortControls } from "@/components/shared/table-filter-bar";
 import { DepositSortOrder, filterAndSortDeposits } from "@/lib/table-filters";
-import { Member, Deposit } from "@/types";
+import { Member, Deposit, GroupSummary } from "@/types";
 import { PageHeader } from "@/components/layout/page-header";
 import { ReadOnlyBanner } from "@/components/shared/read-only-banner";
 import { usePermissions } from "@/components/providers/permissions-provider";
@@ -49,10 +49,17 @@ export default function DepositsPage() {
   });
   const [isLoading, setIsLoading] = React.useState(!members.length && !deposits.length);
 
-  // Group summary state for top balance cards
-  const [totalDeposits, setTotalDeposits] = React.useState(0);
-  const [totalExpenses, setTotalExpenses] = React.useState(0);
-  const [netBalance, setNetBalance] = React.useState(0);
+  // Group summary state for top balance cards (seeded from cache to avoid ৳0 flash)
+  const cachedSummary = React.useMemo(() => getCachedItem<GroupSummary>("group_summary"), []);
+  const [totalDeposits, setTotalDeposits] = React.useState(
+    () => cachedSummary?.total_group_deposit ?? 0
+  );
+  const [totalExpenses, setTotalExpenses] = React.useState(
+    () => cachedSummary?.total_group_expense ?? 0
+  );
+  const [netBalance, setNetBalance] = React.useState(
+    () => cachedSummary?.remaining_group_balance ?? 0
+  );
 
   // Form states for new deposit
   const [selectedMemberId, setSelectedMemberId] = React.useState(() => {

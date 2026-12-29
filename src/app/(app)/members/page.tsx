@@ -172,7 +172,18 @@ export default function MembersPage() {
   const [customEndDate, setCustomEndDate] = React.useState("");
   const [isSendingStatement, setIsSendingStatement] = React.useState(false);
 
-  // Load members and financial summaries immediately; credentials asynchronously in background
+  // Separate credentials loader so meal/deposit realtime updates never re-hit auth.admin.listUsers
+  const loadCredentials = React.useCallback(async () => {
+    if (!isAdmin) return;
+    try {
+      const creds = await getAdminUserCredentials();
+      setCredentialsMap(creds);
+    } catch (e) {
+      console.warn("Could not load user credentials:", e);
+    }
+  }, [isAdmin]);
+
+  // Load members and financial summaries immediately
   const loadData = React.useCallback(async () => {
     try {
       const supabase = createClient();
@@ -214,30 +225,28 @@ export default function MembersPage() {
       setIsLoading(false);
       setIsRefreshing(false);
     }
-
-    // Background fetch credentials only for true administrators
-    if (isAdmin) {
-      try {
-        const creds = await getAdminUserCredentials();
-        setCredentialsMap(creds);
-      } catch (e) {
-        console.warn("Could not load user credentials:", e);
-      }
-    }
-  }, [isAdmin]);
+  }, []);
 
   React.useEffect(() => {
-    loadData();
-  }, [loadData]);
-
-  // Real-time synchronization for members and financial balances
-  useRealtimeSync(["members", "meals", "deposits", "all"], () => {
     void loadData();
+    void loadCredentials();
+  }, [loadData, loadCredentials]);
+
+  // Real-time synchronization for financial balances (meals/deposits don't change login credentials)
+  useRealtimeSync(["meals", "deposits"], () => {
+    void loadData();
+  });
+
+  // Member roster changes reload both roster and login credentials
+  useRealtimeSync(["members", "all"], () => {
+    void loadData();
+    void loadCredentials();
   });
 
   const handleRefresh = () => {
     setIsRefreshing(true);
-    loadData();
+    void loadData();
+    void loadCredentials();
   };
 
   // Copy helper with feedback

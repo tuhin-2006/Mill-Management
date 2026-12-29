@@ -27,7 +27,7 @@ import {
   SkippedMealDateInfo,
   MealEntryCoverage,
 } from "@/types";
-import { normalizePermissions } from "@/lib/permissions";
+import { canViewFeature, normalizePermissions } from "@/lib/permissions";
 import {
   addDaysToDateString,
   diffCalendarDays,
@@ -636,7 +636,9 @@ export async function deleteMember(
  */
 async function getRawMealEntries(supabase: SupabaseClient): Promise<MealEntry[]> {
   return withClientCache("meal_entries_raw", async () => {
-    const { data, error } = await supabase.from("meal_entries").select("*");
+    const { data, error } = await supabase
+      .from("meal_entries")
+      .select("id, member_id, meal_date, session, quantity, unit_price");
     if (error) {
       if (error.code === "42P01" || error.code === "PGRST205") return [];
       throw new Error(`Failed to fetch meal entries: ${error.message}`);
@@ -644,7 +646,7 @@ async function getRawMealEntries(supabase: SupabaseClient): Promise<MealEntry[]>
     return (data || []).map((m) => ({
       ...m,
       unit_price: Number(m.unit_price),
-    }));
+    })) as MealEntry[];
   });
 }
 
@@ -653,7 +655,9 @@ async function getRawMealEntries(supabase: SupabaseClient): Promise<MealEntry[]>
  */
 async function getRawAdjustments(supabase: SupabaseClient): Promise<Adjustment[]> {
   return withClientCache("adjustments_raw", async () => {
-    const { data, error } = await supabase.from("adjustments").select("*");
+    const { data, error } = await supabase
+      .from("adjustments")
+      .select("id, member_id, amount, adjustment_date, note");
     if (error) {
       if (error.code === "42P01" || error.code === "PGRST205") return [];
       throw new Error(`Failed to fetch adjustments: ${error.message}`);
@@ -661,7 +665,7 @@ async function getRawAdjustments(supabase: SupabaseClient): Promise<Adjustment[]
     return (data || []).map((a) => ({
       ...a,
       amount: Number(a.amount),
-    }));
+    })) as Adjustment[];
   });
 }
 
@@ -675,9 +679,17 @@ export async function getMealsForDate(
   const cacheKey = `meals_date_${dateString}`;
 
   return withClientCache(cacheKey, async () => {
-    // Fast path: derive from cached raw meal entries in memory when available
+    // Fast path: derive from cached or in-flight raw meal entries in memory (avoids duplicate table query)
     if (typeof window !== "undefined") {
-      const cachedRawMeals = getFromCache<MealEntry[]>("meal_entries_raw");
+      let cachedRawMeals = getFromCache<MealEntry[]>("meal_entries_raw");
+      if (!cachedRawMeals) {
+        const inFlightRaw = inFlightRequests.get("meal_entries_raw") as
+          | Promise<MealEntry[]>
+          | undefined;
+        if (inFlightRaw) {
+          cachedRawMeals = await inFlightRaw.catch(() => null);
+        }
+      }
       if (cachedRawMeals) {
         const cachedMembers = getFromCache<Member[]>("members");
         const membersMap = cachedMembers ? new Map(cachedMembers.map((m) => [m.id, m])) : null;
@@ -692,7 +704,7 @@ export async function getMealsForDate(
 
     const { data, error } = await supabase
       .from("meal_entries")
-      .select("*, member:members(*)")
+      .select("id, member_id, meal_date, session, quantity, unit_price, member:members(id, name, status)")
       .eq("meal_date", dateString);
 
     if (error) {
@@ -703,7 +715,7 @@ export async function getMealsForDate(
     return (data || []).map((row) => ({
       ...row,
       unit_price: Number(row.unit_price),
-    }));
+    })) as unknown as MealEntry[];
   });
 }
 
@@ -814,7 +826,7 @@ async function getRawDeposits(supabase: SupabaseClient): Promise<Deposit[]> {
   return withClientCache("deposits_raw", async () => {
     const { data, error } = await supabase
       .from("deposits")
-      .select("*")
+      .select("id, member_id, amount, deposit_date, note, created_at")
       .order("deposit_date", { ascending: false });
 
     if (error) {
@@ -825,7 +837,7 @@ async function getRawDeposits(supabase: SupabaseClient): Promise<Deposit[]> {
     return (data || []).map((d) => ({
       ...d,
       amount: Number(d.amount),
-    }));
+    })) as Deposit[];
   });
 }
 
@@ -1848,7 +1860,7 @@ export async function getCurrentUserProfile(
 
   const { data: profile, error: profErr } = await supabase
     .from("profiles")
-    .select("*, member:members(name)")
+    .select("id, email, role, display_name, permissions, member_id, created_at, member:members(name)")
     .eq("id", user.id)
     .single();
 
@@ -2486,29 +2498,44 @@ export function syncSsrDashboardCache(
 export function warmClientDataForRole(
   supabase: SupabaseClient,
   role: UserRole,
-  memberId?: string | null
+  memberId?: string | null,
+  permissions?: UserProfile["permissions"]
 ): void {
   if (typeof window === "undefined") return;
   const thisMonth = getPresetDateRange("this_month");
 
-  if (role === "admin") {
+  if (role === "admin" || role === "custom") {
     const today = getTodayInDhaka();
-    // Phase 1: Lightweight metadata & today's meals first (never block main dashboard render)
-    void Promise.allSettled([
-      getSettings(supabase),
-      getMembers(supabase),
-      getMealsForDate(supabase, today),
-      getMealEntryCoverage(supabase),
-    ]).then(() => {
-      // Phase 2: Staggered full ledger & email warmup when idle
-      window.setTimeout(() => {
-        void Promise.allSettled([
-          getPeriodLedgerReport(supabase, thisMonth.startDate, thisMonth.endDate, "all"),
-          getEmailLogs(supabase, 100),
-        ]).then(() => {
-          void getDailyLedger(supabase, thisMonth.startDate, thisMonth.endDate).catch(() => {});
-        });
-      }, 1200);
+    const canSeeMeals = role === "admin" || canViewFeature(role, permissions, "meals");
+    const canSeeSettings = role === "admin" || canViewFeature(role, permissions, "settings");
+    const canSeeMembers = role === "admin" || canViewFeature(role, permissions, "members");
+    const canSeeLedger = role === "admin" || canViewFeature(role, permissions, "ledger");
+    const canSeeDeposits = role === "admin" || canViewFeature(role, permissions, "deposits");
+    const canSeeReports = role === "admin" || canViewFeature(role, permissions, "reports");
+
+    // Phase 1: Warm base tables strictly once so downstream helpers derive from memory cache
+    const phase1: Array<Promise<unknown>> = [];
+    if (canSeeSettings || canSeeMeals) phase1.push(getSettings(supabase));
+    if (canSeeMembers || canSeeMeals || canSeeDeposits || canSeeLedger) {
+      phase1.push(getMembers(supabase));
+    }
+    if (canSeeMeals || canSeeLedger || canSeeReports) {
+      phase1.push(getRawMealEntries(supabase));
+    }
+
+    void Promise.allSettled(phase1).then(() => {
+      if (canSeeMeals) {
+        void getMealsForDate(supabase, today).catch(() => {});
+        void getMealEntryCoverage(supabase).catch(() => {});
+      }
+      if (canSeeLedger) {
+        window.setTimeout(() => {
+          void getPeriodLedgerReport(supabase, thisMonth.startDate, thisMonth.endDate, "all").catch(() => {});
+          if (canSeeReports) {
+            void getDailyLedger(supabase, thisMonth.startDate, thisMonth.endDate).catch(() => {});
+          }
+        }, 1200);
+      }
     });
     return;
   }

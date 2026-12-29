@@ -298,6 +298,7 @@ function DailyMealEntryContent() {
 
   // 1. Initial Load: Load members, settings, initial meals, and skipped-date coverage in parallel
   const initialDateRef = React.useRef(selectedDate);
+  const loadedInitialDateRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     let isMounted = true;
     const targetDate = initialDateRef.current;
@@ -312,6 +313,7 @@ function DailyMealEntryContent() {
         ]);
 
         if (!isMounted) return;
+        loadedInitialDateRef.current = targetDate;
         setMembers(membersData);
         setSettings(settingsData);
         setCoverage(coverageData);
@@ -343,18 +345,24 @@ function DailyMealEntryContent() {
     };
   }, []);
 
-  // 2. When selectedDate changes (after mount)
+  // 2. When selectedDate changes (after mount) — skip redundant reload triggered by initial setMembers()
   const isInitialMount = React.useRef(true);
+  const lastFetchedDateRef = React.useRef<string>(selectedDate);
   React.useEffect(() => {
     if (isInitialMount.current) {
       isInitialMount.current = false;
       return;
     }
-    loadDateMeals(selectedDate, members);
+    if (loadedInitialDateRef.current === selectedDate && lastFetchedDateRef.current === selectedDate) {
+      return;
+    }
+    lastFetchedDateRef.current = selectedDate;
+    void loadDateMeals(selectedDate, members);
   }, [selectedDate, loadDateMeals, members]);
 
   // Real-time synchronization for meals, members, and coverage
   useRealtimeSync(["meals", "members", "all"], () => {
+    if (isSaving) return;
     const supabase = createClient();
     void getMealEntryCoverage(supabase)
       .then(setCoverage)

@@ -130,15 +130,22 @@ export function RealtimeProvider({
     debounceTimersRef.current.set(entity, timer);
   }, []);
 
-  // Broadcast group sync to viewers without exposing any member identities or amounts
+  // Broadcast group sync to viewers without exposing any member identities or amounts.
+  // Throttled to collapse multi-row batch upserts into a single broadcast event.
+  const broadcastTimerRef = React.useRef<NodeJS.Timeout | null>(null);
   const broadcastGroupSync = React.useCallback(() => {
-    if (broadcastChannelRef.current) {
-      broadcastChannelRef.current.send({
+    if (!broadcastChannelRef.current) return;
+    if (broadcastTimerRef.current) {
+      clearTimeout(broadcastTimerRef.current);
+    }
+    broadcastTimerRef.current = setTimeout(() => {
+      broadcastTimerRef.current = null;
+      broadcastChannelRef.current?.send({
         type: "broadcast",
         event: "sync_aggregate",
         payload: { t: Date.now() },
       });
-    }
+    }, 600);
   }, []);
 
   // Local sync trigger
@@ -199,12 +206,12 @@ export function RealtimeProvider({
 
     try {
       // 1. Group Broadcast Channel (For privacy-compliant aggregate sync)
+      // Admins, custom users, and members receive row-level postgres_changes directly;
+      // only trigger aggregate sync here to avoid duplicate meal/deposit refetch storms.
       const groupBroadcastChannel = supabase.channel("group_aggregate_sync");
       groupBroadcastChannel
         .on("broadcast", { event: "sync_aggregate" }, () => {
           notifyEntity("aggregate");
-          notifyEntity("meals");
-          notifyEntity("deposits");
         })
         .subscribe((status: string) => {
           if (status === "SUBSCRIBED") {
@@ -363,6 +370,10 @@ export function RealtimeProvider({
 
     // Cleanup channels on unmount or user change
     return () => {
+      if (broadcastTimerRef.current) {
+        clearTimeout(broadcastTimerRef.current);
+        broadcastTimerRef.current = null;
+      }
       broadcastChannelRef.current = null;
       channels.forEach((ch) => {
         try {
