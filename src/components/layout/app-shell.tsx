@@ -15,7 +15,9 @@ import {
   UtensilsCrossed,
   Users,
   Wallet,
-  MoreHorizontal,
+  Receipt,
+  BarChart3,
+  LayoutGrid,
 } from "lucide-react";
 import { navigationConfig, getNavigationForRole, NavItem } from "@/config/navigation";
 import { siteConfig } from "@/config/site";
@@ -285,6 +287,64 @@ function AppShellInner({
       router.replace(fallbackPath);
     }
   }, [isUnauthorized, userRole, fallbackPath, pathname, router]);
+
+  // Dynamic, role-aware mobile bottom dock items (zero duplicates across all roles)
+  const mobileDockItems = React.useMemo(() => {
+    if (userRole === "admin") {
+      return [
+        { key: "home", label: "Home", href: "/", matchPath: "/", icon: LayoutDashboard },
+        {
+          key: "meals",
+          label: "Meals",
+          href:
+            missedInfo.count > 0 && missedInfo.latestDate
+              ? `/meals?date=${missedInfo.latestDate}#entry`
+              : "/meals",
+          matchPath: "/meals",
+          icon: UtensilsCrossed,
+          badge: missedInfo.count > 0 ? missedInfo.count : 0,
+        },
+        { key: "deposits", label: "Deposits", href: "/deposits", matchPath: "/deposits", icon: Wallet },
+        { key: "members", label: "Members", href: "/members", matchPath: "/members", icon: Users },
+      ];
+    }
+
+    if (userRole === "custom") {
+      return navItems.slice(0, 4).map((item) => ({
+        key: item.href,
+        label: item.href === "/" ? "Home" : item.label.split(" ")[0],
+        href:
+          item.href === "/meals" && missedInfo.count > 0 && missedInfo.latestDate
+            ? `/meals?date=${missedInfo.latestDate}#entry`
+            : item.href,
+        matchPath: item.href,
+        icon: item.icon,
+        badge: item.href === "/meals" && missedInfo.count > 0 ? missedInfo.count : 0,
+      }));
+    }
+
+    if (userRole === "member") {
+      return [
+        { key: "home", label: "Home", href: "/", matchPath: "/", icon: LayoutDashboard },
+        { key: "my-meals", label: "Meals", href: "/my-meals", matchPath: "/my-meals", icon: UtensilsCrossed },
+        { key: "my-deposits", label: "Deposits", href: "/my-deposits", matchPath: "/my-deposits", icon: Wallet },
+        { key: "my-statement", label: "Statement", href: "/my-statement", matchPath: "/my-statement", icon: Receipt },
+      ];
+    }
+
+    return [
+      { key: "home", label: "Overview", href: "/", matchPath: "/", icon: LayoutDashboard },
+      { key: "reports", label: "Reports", href: "/reports", matchPath: "/reports", icon: BarChart3 },
+    ];
+  }, [userRole, navItems, missedInfo.count, missedInfo.latestDate]);
+
+  const totalDockTabs = mobileDockItems.length + 1; // +1 for Menu button
+  const matchedDockIndex = mobileDockItems.findIndex((item) => item.matchPath === pathname);
+  const activeDockIndex = mobileOpen
+    ? mobileDockItems.length
+    : matchedDockIndex >= 0
+    ? matchedDockIndex
+    : mobileDockItems.length; // Highlight Menu when on a secondary route (e.g. Ledger, Settings)
 
   const handleLogout = async () => {
     try {
@@ -618,180 +678,113 @@ function AppShellInner({
         </div>
       )}
 
-      {/* Mobile Bottom Navigation Bar (Thumb Friendly & Role Aware) */}
-      <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-card/95 backdrop-blur-md border-t border-border flex items-center justify-around h-15 px-2 safe-bottom">
-        <Link
-          href="/"
-          prefetch={true}
-          onTouchStart={() => handleNavIntent("/")}
-          className={cn(
-            "flex flex-col items-center justify-center flex-1 py-1 text-[10px] font-medium transition-colors",
-            pathname === "/"
-              ? "text-primary font-bold"
-              : "text-muted-foreground hover:text-foreground"
-          )}
-        >
-          <LayoutDashboard className="h-4.5 w-4.5 mb-0.5" />
-          <span>Home</span>
-        </Link>
+      {/* Mobile Floating Animated Navigation Dock (Dynamic & Role Aware) */}
+      <nav
+        aria-label="Mobile navigation"
+        className="md:hidden fixed left-3 right-3 z-40 safe-bottom-float pointer-events-none"
+      >
+        <div className="pointer-events-auto relative mx-auto max-w-md rounded-2xl border border-border/80 bg-card/88 dark:bg-card/82 backdrop-blur-xl shadow-[0_12px_36px_-8px_rgba(0,0,0,0.28)] dark:shadow-[0_16px_40px_-8px_rgba(0,0,0,0.65)] ring-1 ring-white/10 dark:ring-white/5 p-1.5 overflow-hidden">
+          {/* Subtle top sheen highlight */}
+          <div className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-primary/45 to-transparent" />
 
-        {userRole === "admin" && (
-          <>
-            <Link
-              href={
-                missedInfo.count > 0 && missedInfo.latestDate
-                  ? `/meals?date=${missedInfo.latestDate}#entry`
-                  : "/meals"
-              }
-              prefetch={true}
-              onTouchStart={() => handleNavIntent("/meals")}
-              className={cn(
-                "relative flex flex-col items-center justify-center flex-1 py-1 text-[10px] font-medium transition-colors",
-                pathname === "/meals" ? "text-primary font-bold" : "text-muted-foreground hover:text-foreground"
-              )}
+          <div
+            className="relative grid items-center"
+            style={{ gridTemplateColumns: `repeat(${totalDockTabs}, minmax(0, 1fr))` }}
+          >
+            {/* GPU-accelerated sliding active pill indicator */}
+            <div
+              aria-hidden="true"
+              className="nav-spring pointer-events-none absolute inset-y-0 left-0 p-0.5"
+              style={{
+                width: `${100 / totalDockTabs}%`,
+                transform: `translate3d(${activeDockIndex * 100}%, 0, 0)`,
+              }}
             >
-              <div className="relative">
-                <UtensilsCrossed className="h-4.5 w-4.5 mb-0.5" />
-                {missedInfo.count > 0 && (
-                  <span className="absolute -top-1.5 -right-2.5 min-w-[15px] h-[15px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center leading-none">
-                    {missedInfo.count > 9 ? "9+" : missedInfo.count}
-                  </span>
-                )}
+              <div className="relative h-full w-full rounded-xl bg-primary/14 dark:bg-primary/20 border border-primary/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]">
+                <span className="absolute -top-[1px] left-1/2 -translate-x-1/2 h-[2.5px] w-7 rounded-full bg-primary shadow-[0_0_10px_rgba(217,119,6,0.75)]" />
               </div>
-              <span>Meals</span>
-            </Link>
+            </div>
 
-            <Link
-              href="/deposits"
-              prefetch={true}
-              onTouchStart={() => handleNavIntent("/deposits")}
+            {mobileDockItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = !mobileOpen && matchedDockIndex >= 0 && item.matchPath === pathname;
+              const badgeCount = "badge" in item && item.badge ? item.badge : 0;
+
+              return (
+                <Link
+                  key={item.key}
+                  href={item.href}
+                  prefetch={true}
+                  onMouseEnter={() => handleNavIntent(item.matchPath)}
+                  onTouchStart={() => handleNavIntent(item.matchPath)}
+                  className={cn(
+                    "relative z-10 flex flex-col items-center justify-center gap-0.5 py-2 px-1 rounded-xl select-none active:scale-90 nav-spring min-w-0",
+                    isActive
+                      ? "text-primary"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  <div className="relative">
+                    <Icon
+                      className={cn(
+                        "h-[19px] w-[19px] nav-spring",
+                        isActive
+                          ? "-translate-y-0.5 scale-110 stroke-[2.4] drop-shadow-[0_2px_8px_rgba(217,119,6,0.45)]"
+                          : "stroke-[1.9]"
+                      )}
+                    />
+                    {badgeCount > 0 && (
+                      <span className="nav-badge-pulse absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center leading-none ring-2 ring-card shadow-xs">
+                        {badgeCount > 9 ? "9+" : badgeCount}
+                      </span>
+                    )}
+                  </div>
+                  <span
+                    className={cn(
+                      "text-[10px] leading-tight truncate max-w-full nav-spring",
+                      isActive ? "font-bold tracking-tight" : "font-medium opacity-85"
+                    )}
+                  >
+                    {item.label}
+                  </span>
+                </Link>
+              );
+            })}
+
+            {/* Dynamic Menu Trigger */}
+            <button
+              type="button"
+              onClick={() => setMobileOpen(true)}
+              aria-expanded={mobileOpen}
               className={cn(
-                "flex flex-col items-center justify-center flex-1 py-1 text-[10px] font-medium transition-colors",
-                pathname === "/deposits" ? "text-primary font-bold" : "text-muted-foreground hover:text-foreground"
+                "relative z-10 flex flex-col items-center justify-center gap-0.5 py-2 px-1 rounded-xl select-none active:scale-90 nav-spring cursor-pointer min-w-0",
+                activeDockIndex === mobileDockItems.length
+                  ? "text-primary"
+                  : "text-muted-foreground hover:text-foreground"
               )}
             >
-              <Wallet className="h-4.5 w-4.5 mb-0.5" />
-              <span>Deposits</span>
-            </Link>
-
-            <Link
-              href="/members"
-              prefetch={true}
-              onTouchStart={() => handleNavIntent("/members")}
-              className={cn(
-                "flex flex-col items-center justify-center flex-1 py-1 text-[10px] font-medium transition-colors",
-                pathname === "/members" ? "text-primary font-bold" : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              <Users className="h-4.5 w-4.5 mb-0.5" />
-              <span>Members</span>
-            </Link>
-          </>
-        )}
-
-        {userRole === "custom" &&
-          navItems.slice(0, 4).map((item) => {
-            const Icon = item.icon;
-            const isActive = pathname === item.href;
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                prefetch={true}
-                onTouchStart={() => handleNavIntent(item.href)}
+              <LayoutGrid
                 className={cn(
-                  "flex flex-col items-center justify-center flex-1 py-1 text-[10px] font-medium transition-colors min-w-0",
-                  isActive ? "text-primary font-bold" : "text-muted-foreground hover:text-foreground"
+                  "h-[19px] w-[19px] nav-spring",
+                  activeDockIndex === mobileDockItems.length
+                    ? "-translate-y-0.5 scale-110 stroke-[2.4] drop-shadow-[0_2px_8px_rgba(217,119,6,0.45)]"
+                    : "stroke-[1.9]"
+                )}
+              />
+              <span
+                className={cn(
+                  "text-[10px] leading-tight nav-spring",
+                  activeDockIndex === mobileDockItems.length
+                    ? "font-bold tracking-tight"
+                    : "font-medium opacity-85"
                 )}
               >
-                <Icon className="h-4.5 w-4.5 mb-0.5 shrink-0" />
-                <span className="truncate max-w-[64px]">{item.label.split(" ")[0]}</span>
-              </Link>
-            );
-          })}
-
-        {userRole === "member" && (
-          <>
-            <Link
-              href="/my-meals"
-              prefetch={true}
-              onTouchStart={() => handleNavIntent("/my-meals")}
-              className={cn(
-                "flex flex-col items-center justify-center flex-1 py-1 text-[10px] font-medium transition-colors",
-                pathname === "/my-meals" ? "text-primary font-bold" : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              <UtensilsCrossed className="h-4.5 w-4.5 mb-0.5" />
-              <span>Meals</span>
-            </Link>
-
-            <Link
-              href="/my-deposits"
-              prefetch={true}
-              onTouchStart={() => handleNavIntent("/my-deposits")}
-              className={cn(
-                "flex flex-col items-center justify-center flex-1 py-1 text-[10px] font-medium transition-colors",
-                pathname === "/my-deposits" ? "text-primary font-bold" : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              <Wallet className="h-4.5 w-4.5 mb-0.5" />
-              <span>Deposits</span>
-            </Link>
-
-            <Link
-              href="/my-statement"
-              prefetch={true}
-              onTouchStart={() => handleNavIntent("/my-statement")}
-              className={cn(
-                "flex flex-col items-center justify-center flex-1 py-1 text-[10px] font-medium transition-colors",
-                pathname === "/my-statement" ? "text-primary font-bold" : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              <Users className="h-4.5 w-4.5 mb-0.5" />
-              <span>Statement</span>
-            </Link>
-          </>
-        )}
-
-        {userRole === "group_ledger_viewer" && (
-          <>
-            <Link
-              href="/"
-              prefetch={true}
-              onTouchStart={() => handleNavIntent("/")}
-              className={cn(
-                "flex flex-col items-center justify-center flex-1 py-1 text-[10px] font-medium transition-colors",
-                pathname === "/" ? "text-primary font-bold" : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              <LayoutDashboard className="h-4.5 w-4.5 mb-0.5" />
-              <span>Aggregate</span>
-            </Link>
-
-            <Link
-              href="/reports"
-              prefetch={true}
-              onTouchStart={() => handleNavIntent("/reports")}
-              className={cn(
-                "flex flex-col items-center justify-center flex-1 py-1 text-[10px] font-medium transition-colors",
-                pathname === "/reports" ? "text-primary font-bold" : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              <Wallet className="h-4.5 w-4.5 mb-0.5" />
-              <span>Reports</span>
-            </Link>
-          </>
-        )}
-
-        <button
-          type="button"
-          onClick={() => setMobileOpen(true)}
-          className="flex flex-col items-center justify-center flex-1 py-1 text-[10px] font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-        >
-          <MoreHorizontal className="h-4.5 w-4.5 mb-0.5" />
-          <span>Menu</span>
-        </button>
-      </div>
+                Menu
+              </span>
+            </button>
+          </div>
+        </div>
+      </nav>
 
       {/* Main Content Area */}
       <div
@@ -816,7 +809,7 @@ function AppShellInner({
         </header>
 
         {/* Page Content */}
-        <main className="flex-1 p-3.5 sm:p-6 lg:p-8 max-w-6xl w-full mx-auto pb-20 md:pb-8 min-w-0">
+        <main className="flex-1 p-3.5 sm:p-6 lg:p-8 max-w-6xl w-full mx-auto pb-24 md:pb-8 min-w-0">
           {isUnauthorized ? (
             <div className="flex flex-col items-center justify-center min-h-[50vh] space-y-3">
               <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>

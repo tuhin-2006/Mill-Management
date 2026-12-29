@@ -79,4 +79,34 @@ html {
   .safe-bottom {
     padding-bottom: calc(0.35rem + env(safe-area-inset-bottom));
   }
+  .safe-bottom-float {
+    bottom: calc(0.65rem + env(safe-area-inset-bottom));
+  }
+}
+
+@supports not (padding-bottom: env(safe-area-inset-bottom)) {
+  .safe-bottom-float {
+    bottom: 0.75rem;
+  }
+}
+
+.nav-spring {
+  transition:
+    transform 420ms cubic-bezier(0.34, 1.4, 0.5, 1),
+    opacity 220ms ease,
+    background-color 220ms ease,
+    color 220ms ease;
+}
+
+@keyframes navBadgePop {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.12);
+  }
+}
+
+.nav-badge-pulse {
+  animation: navBadgePop 2.2s ease-in-out infinite;
 }
