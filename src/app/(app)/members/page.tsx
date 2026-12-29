@@ -1030,20 +1030,28 @@ export default function MembersPage() {
             <Card key={member.id} className="border-border/80 shadow-2xs">
               <CardContent className="p-4 space-y-3">
                 {/* Header Row */}
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2.5">
-                    <div className={`h-9 w-9 rounded-full flex items-center justify-center font-bold text-xs border ${avatarColor}`}>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className={`h-9 w-9 rounded-full flex items-center justify-center font-bold text-xs border ${avatarColor} shrink-0`}>
                       {member.name.slice(0, 2).toUpperCase()}
                     </div>
-                    <div>
-                      <h4 className="font-semibold text-sm text-foreground">{member.name}</h4>
-                      <span className="text-[11px] text-muted-foreground font-mono">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <h4 className="font-semibold text-sm text-foreground truncate">{member.name}</h4>
+                        <Badge
+                          variant={member.status === "active" ? "success" : "secondary"}
+                          className="text-[10px] px-1.5 py-0 shrink-0"
+                        >
+                          {member.status}
+                        </Badge>
+                      </div>
+                      <span className="text-[11px] text-muted-foreground font-mono block truncate">
                         {member.email || "No email set"}
                       </span>
                     </div>
                   </div>
                   <span
-                    className={`px-2 py-0.5 rounded-full text-xs font-mono font-bold border ${
+                    className={`px-2 py-0.5 rounded-full text-xs font-mono font-bold border shrink-0 ${
                       isAdvance
                         ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/20"
                         : "bg-rose-500/10 text-rose-600 border-rose-500/20"
@@ -1093,38 +1101,67 @@ export default function MembersPage() {
                 </div>
 
                 {/* Action Buttons */}
-                <div className="flex items-center justify-between pt-1 gap-2 border-t border-border/50">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => handleOpenStatementModal(member)}
-                    className="flex-1 text-xs gap-1 text-blue-600"
-                  >
-                    <Mail className="h-3.5 w-3.5" />
-                    <span>Send Mail</span>
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => handleViewDetail(member.id)}
-                    className="flex-1 text-xs gap-1"
-                  >
-                    <Eye className="h-3.5 w-3.5" />
-                    <span>History</span>
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setEditMember(member);
-                      setEditName(member.name);
-                      setEditEmail(member.email || "");
-                      setEditInitialBalance(String(summaries[member.id]?.initial_balance ?? 0));
-                    }}
-                    className="h-8 w-8 p-0"
-                  >
-                    <Edit2 className="h-3.5 w-3.5" />
-                  </Button>
+                <div className="space-y-2 pt-2 border-t border-border/50">
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => handleOpenStatementModal(member)}
+                      className="flex-1 h-8.5 text-xs gap-1.5 text-blue-600"
+                    >
+                      <Mail className="h-3.5 w-3.5 shrink-0" />
+                      <span>Send Mail</span>
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => handleViewDetail(member.id)}
+                      className="flex-1 h-8.5 text-xs gap-1.5"
+                    >
+                      <Eye className="h-3.5 w-3.5 shrink-0" />
+                      <span>History</span>
+                    </Button>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => handleToggleStatus(member)}
+                      className={`flex-1 h-8.5 text-xs gap-1.5 font-medium ${
+                        member.status === "active"
+                          ? "text-amber-600 border-amber-500/30 hover:bg-amber-500/10"
+                          : "text-emerald-600 border-emerald-500/30 hover:bg-emerald-500/10"
+                      }`}
+                    >
+                      <Power className="h-3.5 w-3.5 shrink-0" />
+                      <span>{member.status === "active" ? "Set Inactive" : "Set Active"}</span>
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setEditMember(member);
+                        setEditName(member.name);
+                        setEditEmail(member.email || "");
+                        setEditInitialBalance(String(summaries[member.id]?.initial_balance ?? 0));
+                      }}
+                      className="h-8.5 w-8.5 p-0 shrink-0"
+                      title="Edit Member"
+                      aria-label={`Edit ${member.name}`}
+                    >
+                      <Edit2 className="h-3.5 w-3.5" />
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setMemberToDelete(member)}
+                      className="h-8.5 w-8.5 p-0 shrink-0 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                      title="Delete Member"
+                      aria-label={`Delete ${member.name}`}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
                 </div>
               </CardContent>
             </Card>
